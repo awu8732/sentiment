@@ -39,7 +39,7 @@ SYMBOLS = {
     ]
 }        
 
-symbol = 'UBER'
+symbol = 'WRB'
 start_date = datetime.now().replace(month=1, day=1, year=2023)
 #end_date = datetime(year=2025, month=7, day=24)
 end_date = datetime.now()

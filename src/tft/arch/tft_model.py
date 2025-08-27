@@ -1,0 +1,97 @@
+import pytorch_lightning as pl
+import torch
+import torch.nn.functional as F
+from typing import Sequence
+from torch import nn, Tensor
+
+from config.config import Config
+from src.tft.modules import GatedResidualNetwork, TemporalAttention, VariableSelection
+
+
+class TFTModel(pl.LightningModule):
+    def __init__(self, input_dim: int, static_dim: int, horizons: Sequence[int], config: Config = Config()):
+        super().__init__()
+        self.save_hyperparameters()
+        self.config = config
+        D = config.MODEL_CONFIGS["d_model"]
+        self.var_select = VariableSelection(input_dim, D)
+        self.temporal_blocks = nn.ModuleList([TemporalAttention(D, 
+                               config.MODEL_CONFIGS["n_heads"], 
+                               config.MODEL_CONFIGS["dropout"]) for _ in range(config.MODEL_CONFIGS["n_layers"])])
+        # Static context (optional)
+        self.static_embed = nn.Embedding(512, D) if static_dim == 1 else (nn.Linear(static_dim, D) if static_dim > 0 else nn.Identity())
+        self.static_gate = GatedResidualNetwork(D, D, D)
+        # Output heads per horizon (point forecasts)
+        self.heads = nn.ModuleDict({str(h): nn.Linear(D, 1) for h in horizons})
+        self.loss_name = config.MODEL_CONFIGS["loss"]
+
+    def forward(self, x: Tensor, static: Tensor) -> Tensor:
+        # x: [B, L, F]; static: [B, S]
+        z = self.var_select(x)  # [B, L, D]
+        for block in self.temporal_blocks:
+            z = block(z)
+        # use last time step for forecast context
+        ctx = z[:, -1, :]  # [B, D]
+        if isinstance(self.static_embed, nn.Embedding):
+            static_ctx = self.static_embed(static.long().squeeze(-1))  # assume 1 static cat
+        elif isinstance(self.static_embed, nn.Linear):
+            static_ctx = self.static_embed(static)
+        else:
+            static_ctx = torch.zeros_like(ctx)
+        ctx = self.static_gate(ctx + static_ctx)
+        outs = []
+        for h, head in self.heads.items():
+            outs.append(head(ctx))
+        yhat = torch.cat(outs, dim=1)  # [B, H]
+        return yhat
+
+    def training_step(self, batch, batch_idx):
+        x, static, y = batch  # x:[B,L,F], y:[B,H]
+        yhat = self(x, static)
+        loss = self._loss(yhat, y)
+        self.log("train_loss", loss, prog_bar=True)
+        return loss
+
+    def validation_step(self, batch, batch_idx):
+        x, static, y = batch
+        yhat = self(x, static)
+        loss = self._loss(yhat, y)
+        self.log("val_loss", loss, prog_bar=True)
+        # extra metrics
+        with torch.no_grad():
+            corr = self._corr(yhat, y)
+            self.log("val_corr", corr)
+        return {"val_loss": loss}
+
+    def test_step(self, batch, batch_idx):
+        x, static, y = batch
+        yhat = self(x, static)
+        loss = self._loss(yhat, y)
+        self.log("test_loss", loss, prog_bar=True)
+        with torch.no_grad():
+            corr = self._corr(yhat, y)
+            self.log("test_corr", corr)
+        return {"test_loss": loss}
+
+    def configure_optimizers(self):
+        opt = torch.optim.AdamW(self.parameters(), 
+                                lr=self.config.MODEL_CONFIGS["learning_rate"],
+                                weight_decay=self.config.MODEL_CONFIGS["weight_decay"])
+        sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=200)
+        return {"optimizer": opt, "lr_scheduler": sched}
+
+    def _loss(self, yhat: Tensor, y: Tensor) -> Tensor:
+        if self.loss_name == "huber":
+            return F.huber_loss(yhat, y, delta=1.0)
+        return F.mse_loss(yhat, y)
+
+    @staticmethod
+    def _corr(yhat: Tensor, y: Tensor) -> Tensor:
+        # mean over batch; average per-horizon Pearson corr (approx)
+        yhat_c = yhat - yhat.mean(dim=0, keepdim=True)
+        y_c = y - y.mean(dim=0, keepdim=True)
+        num = (yhat_c * y_c).sum(dim=0)
+        den = torch.sqrt((yhat_c.pow(2).sum(dim=0) + 1e-9) * (y_c.pow(2).sum(dim=0) + 1e-9))
+        r = num / den
+        return r.mean()
+    

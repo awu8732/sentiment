@@ -45,6 +45,18 @@ class Config:
             'hidden_size': 64,
             'attention_head_size': 4,
             'dropout': 0.1,
-            'learning_rate': 0.03
+            #####
+            'lookback': 256,
+            "d_model": 256,     # embedding dimension size
+            "n_heads": 8,       # attention heads
+            "n_layers": 3, 
+            "batch_size": 256,
+            "num_workers": 4,
+            'loss': 'mse', # or huber
+            'learning_rate': 0.03,
+            'weight_decay': 1e4,
+            'amp': True,
+            'refit': True # If False, do fine-tune at each step
+
         }
     }

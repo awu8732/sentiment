@@ -19,7 +19,7 @@ class TFTDataset(Dataset):
         self.feature_cols = feature_cols
         self.static_cols = static_cols
         self.target_map = target_map
-        self.index = index_map  # maps row start -> position in df
+        self.index = list(index_map.values())
         self.symbols = self.df["symbol"].values
         self.timestamps = pd.to_datetime(self.df["timestamp"]).values
 
@@ -39,3 +39,4 @@ class TFTDataset(Dataset):
             y.append(torch.tensor(self.df.iloc[end_row - 1][tgt_col], dtype=torch.float32))
         y = torch.stack(y)  # [H]
         return x, static_vals, y
+    

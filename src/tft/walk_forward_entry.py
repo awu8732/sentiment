@@ -36,6 +36,12 @@ from src.utils.logger import setup_logging
 from src.tft.arch.tft_model import TFTModel
 from src.tft.data_loaders import TFTDataModule
 
+from pytorch_lightning.callbacks import TQDMProgressBar
+
+class MyProgressBar(TQDMProgressBar):
+    def __init__(self, refresh_rate=50):
+        super().__init__(refresh_rate=refresh_rate)
+
 # -----------------------------
 # Walk-forward training
 # -----------------------------
@@ -54,9 +60,10 @@ def walk_forward_train(config: Config):
     trainer = pl.Trainer(
         max_epochs = config.MODEL_CONFIGS.get("training", {}).get("epochs", 15),
         accelerator="gpu" if torch.cuda.is_available() else "cpu",
+        #accelerator="cpu",
         devices=1,
         precision=16 if config.MODEL_CONFIGS['training']["amp"] else 32,
-        callbacks=callbacks,
+        callbacks=callbacks + [MyProgressBar(refresh_rate=50)],
         log_every_n_steps=50,
     )
 

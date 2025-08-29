@@ -12,6 +12,9 @@ venv/
 env/
 ENV/
 
+# Py-lightning logs
+lightning_logs/
+
 # Database files
 *.db
 *.sqlite3

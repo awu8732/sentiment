@@ -103,6 +103,10 @@ class TFTDataModule(pl.LightningDataModule):
         df_val = df[(df["timestamp"] > t1) & (df["timestamp"] <= t2)].copy()
         df_test = df[df["timestamp"] > t2].copy()
 
+        print("////////// NaN & Inf Data Check ///////////////////")
+        print(df[feature_cols + list(target_map.values())].isna().sum())
+        print((df[feature_cols + list(target_map.values())] == np.inf).sum())
+
         self.ds_train = TFTDataset(
             df_seq=df_train,
             lookback=self.cfg.MODEL_CONFIGS["data"]["lookback"],

@@ -22,7 +22,7 @@ class Config:
     # Data collection settings
     DEFAULT_LOOKBACK_DAYS = 30
     STOCK_INTERVAL = "1h"
-    STOCK_PERIOD = "2y"
+    STOCK_PERIOD = "3d"
     
     # Rate limiting (seconds)
     RATE_LIMITS = {

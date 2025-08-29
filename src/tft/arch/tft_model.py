@@ -33,7 +33,11 @@ class TFTModel(pl.LightningModule):
         # use last time step for forecast context
         ctx = z[:, -1, :]  # [B, D]
         if isinstance(self.static_embed, nn.Embedding):
-            static_ctx = self.static_embed(static.long().squeeze(-1))  # assume 1 static cat
+            if (static < 0).any():  # only warn if there are invalid indices
+                print(f"Static min/max: {static.min().item()}/{static.max().item()}")
+            static_safe = static.clone()
+            static_safe[static_safe < 0] = 0
+            static_ctx = self.static_embed(static_safe.long().squeeze(-1))
         elif isinstance(self.static_embed, nn.Linear):
             static_ctx = self.static_embed(static)
         else:
@@ -45,10 +49,21 @@ class TFTModel(pl.LightningModule):
         yhat = torch.cat(outs, dim=1)  # [B, H]
         return yhat
 
+    # def training_step(self, batch, batch_idx):
+    #     x, static, y = batch  # x:[B,L,F], y:[B,H]
+    #     yhat = self(x, static)
+    #     loss = self._loss(yhat, y)
+    #     self.log("train_loss", loss, prog_bar=True)
+    #     return loss
+    
     def training_step(self, batch, batch_idx):
-        x, static, y = batch  # x:[B,L,F], y:[B,H]
+        x, static, y = batch
+        if torch.isnan(x).any() or torch.isnan(y).any():
+            print(f"\nNaNs detected in batch {batch_idx}")
         yhat = self(x, static)
         loss = self._loss(yhat, y)
+        if torch.isnan(loss):
+            print(f"NaN loss at batch {batch_idx}, yhat min/max: {yhat.min().item()}/{yhat.max().item()}, y min/max: {y.min().item()}/{y.max().item()}")
         self.log("train_loss", loss, prog_bar=True)
         return loss
 

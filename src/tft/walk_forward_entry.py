@@ -35,6 +35,7 @@ from config.config import Config
 from src.utils.logger import setup_logging
 from src.tft.arch.tft_model import TFTModel
 from src.tft.data_loaders import TFTDataModule
+from src.tft.helpers.debug_training import debug_training_data
 
 from pytorch_lightning.callbacks import TQDMProgressBar
 
@@ -50,6 +51,7 @@ def walk_forward_train(config: Config):
     logger = setup_logging(config)
     dm = TFTDataModule(config)
     dm.setup()
+    dm.prepare_data()
 
     model = TFTModel(input_dim=dm.input_dim, static_dim=dm.static_dim, horizons=dm.horizons, config=config)
     callbacks = [
@@ -63,7 +65,8 @@ def walk_forward_train(config: Config):
         #accelerator="cpu",
         devices=1,
         precision=16 if config.MODEL_CONFIGS['training']["amp"] else 32,
-        callbacks=callbacks + [MyProgressBar(refresh_rate=50)],
+        #callbacks=callbacks + [MyProgressBar(refresh_rate=50)],
+        callbacks=callbacks,
         log_every_n_steps=50,
     )
 
@@ -93,4 +96,5 @@ def walk_forward_train(config: Config):
 if __name__ == "__main__":
     cfg = Config()
     setup_logging(cfg)
+    #print(debug_training_data(cfg))
     model = walk_forward_train(cfg)

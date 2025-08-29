@@ -45,6 +45,20 @@ def build_feature_frames(db: DatabaseManager,
 
     return sp, sf, mf, cf
 
+def build_indices(frame: pd.DataFrame, end_time: pd.Timestamp, lookback: int) -> List[int]:
+            frame = frame.sort_values(["symbol", "timestamp"]).reset_index(drop=True)
+            starts: List[int] = []
+            L = lookback
+            for sym, grp in frame.groupby("symbol"):
+                idxs = grp.index.values
+                # only consider indices where end index < end_time
+                valid = grp[grp["timestamp"] <= end_time].index.values
+                valid = valid[valid - idxs.min() + 1 >= L]  # ensure we have L lookback
+                # store window starts
+                for i in valid:
+                    starts.append(i - L + 1)
+            return starts
+
 def compute_log_returns(df_px: pd.DataFrame, price_col: str = "close") -> pd.DataFrame:
     """Compute per-symbol log returns from stock_prices without using merge_asof."""
     df = df_px.copy()
@@ -135,10 +149,73 @@ def ff_with_indicators(df: pd.DataFrame, group_cols: List[str], cols: List[str])
         df[c] = df.groupby(group_cols)[c].ffill()
     return df
 
+def enhanced_ff_with_indicators(df: pd.DataFrame, group_cols: List[str], cols: List[str]) -> pd.DataFrame:
+    """Enhanced forward-fill with missing indicators and time-since-last, optimized."""
+    df = df.sort_values(group_cols + ["timestamp"]).copy()
+    df["_temp_dt"] = pd.to_datetime(df["timestamp"])
+
+    for c in cols:
+        if c not in df.columns:
+            continue
+
+        # Missingness indicator (fast, vectorized)
+        df[f"{c}_is_missing"] = df[c].isna().astype(np.float32)
+
+        # Forward-fill within groups
+        df[c] = df.groupby(group_cols)[c].ffill()
+
+        # Fill remaining NaNs with median (or 0 if all missing)
+        fill_value = df[c].median(skipna=True)
+        if np.isnan(fill_value):
+            fill_value = 0.0
+        df[c] = df[c].fillna(fill_value)
+
+        # --- Time-since-last seen (vectorized) ---
+        # Last timestamp when value was observed
+        last_seen = (
+            df[group_cols + ["_temp_dt", f"{c}_is_missing"]]
+            .assign(last_valid=lambda x: x["_temp_dt"].where(x[f"{c}_is_missing"] == 0))
+            .groupby(group_cols)["last_valid"]
+            .ffill()
+        )
+
+        # Hours since last valid, capped at 168
+        df[f"{c}_since_last"] = ((df["_temp_dt"] - last_seen).dt.total_seconds() / 3600).fillna(168)
+        df[f"{c}_since_last"] = df[f"{c}_since_last"].clip(upper=168)
+
+    return df.drop(columns=["_temp_dt"])
+
 def rolling_zscore(df: pd.DataFrame, group_col: str, cols: List[str], win: int = 252) -> pd.DataFrame:
     df = df.sort_values([group_col, "timestamp"]).copy()
     for c in cols:
         m = df.groupby(group_col)[c].transform(lambda s: s.rolling(win, min_periods=20).mean())
         v = df.groupby(group_col)[c].transform(lambda s: s.rolling(win, min_periods=20).std())
         df[c] = (df[c] - m) / (v.replace(0, np.nan))
+    return df
+
+def rolling_zscore_2(df: pd.DataFrame, group_col: str, cols: List[str], win: int = 252) -> pd.DataFrame:
+    """Fixed version of rolling_zscore that handles NaN/constant values properly"""
+    df = df.sort_values([group_col, "timestamp"]).copy()
+    
+    for c in cols:
+        if c not in df.columns:
+            continue
+
+        # Compute rolling stats
+        grouped = df.groupby(group_col)[c]
+        rolling_mean = grouped.transform(lambda s: s.rolling(win, min_periods=20).mean())
+        rolling_std = grouped.transform(lambda s: s.rolling(win, min_periods=20).std())
+        
+        # Handle edge cases
+        rolling_std = rolling_std.fillna(1.0)  # If std is NaN, use 1
+        rolling_std = rolling_std.replace(0.0, 1.0)  # If std is 0, use 1
+        rolling_std = np.clip(rolling_std, 1e-6, None)  # Ensure minimum std
+        
+        # Z-score normalization
+        df[c] = (df[c] - rolling_mean) / rolling_std
+        
+        # Final cleanup
+        df[c] = df[c].fillna(0.0)  # Replace any remaining NaNs with 0
+        df[c] = np.clip(df[c], -10, 10)  # Clip extreme values
+        
     return df

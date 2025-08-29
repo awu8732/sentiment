@@ -60,11 +60,14 @@ class TFTModel(pl.LightningModule):
         x, static, y = batch
         if torch.isnan(x).any() or torch.isnan(y).any():
             print(f"\nNaNs detected in batch {batch_idx}")
+
         yhat = self(x, static)
         loss = self._loss(yhat, y)
         if torch.isnan(loss):
             print(f"NaN loss at batch {batch_idx}, yhat min/max: {yhat.min().item()}/{yhat.max().item()}, y min/max: {y.min().item()}/{y.max().item()}")
+            
         self.log("train_loss", loss, prog_bar=True)
+        self.validate_batch_data(batch)
         return loss
 
     def validation_step(self, batch, batch_idx):
@@ -99,6 +102,37 @@ class TFTModel(pl.LightningModule):
         if self.loss_name == "huber":
             return F.huber_loss(yhat, y, delta=1.0)
         return F.mse_loss(yhat, y)
+    
+    def validate_batch_data(self, batch):
+        """Add this method to your TFTDataModule class"""
+        x, static, y = batch
+        
+        print("\n" + "="*30)
+        print("BATCH VALIDATION")
+        print("="*30)
+        print(f"Batch shapes: x={x.shape}, static={static.shape}, y={y.shape}")
+        
+        # Check for NaN/Inf
+        x_nan = torch.isnan(x).sum().item()
+        x_inf = torch.isinf(x).sum().item()
+        static_nan = torch.isnan(static).sum().item() if static.numel() > 0 else 0
+        y_nan = torch.isnan(y).sum().item()
+        y_inf = torch.isinf(y).sum().item()
+        
+        print(f"NaN counts: x={x_nan}, static={static_nan}, y={y_nan}")
+        print(f"Inf counts: x={x_inf}, y={y_inf}")
+        
+        if x.numel() > 0:
+            print(f"X range: [{x.min().item():.4f}, {x.max().item():.4f}]")
+        if y.numel() > 0:
+            print(f"Y range: [{y.min().item():.4f}, {y.max().item():.4f}]")
+        
+        # Check for extreme values
+        if x.numel() > 0:
+            extreme_x = (torch.abs(x) > 100).sum().item()
+            print(f"Extreme values (|x| > 100): {extreme_x}")
+        
+        return x_nan == 0 and x_inf == 0 and y_nan == 0 and y_inf == 0
 
     @staticmethod
     def _corr(yhat: Tensor, y: Tensor) -> Tensor:

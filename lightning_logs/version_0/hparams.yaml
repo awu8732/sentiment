@@ -1,0 +1,6 @@
+config: !!python/object:config.config.Config {}
+horizons:
+- 1
+- 5
+input_dim: 54
+static_dim: 1

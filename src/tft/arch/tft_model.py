@@ -13,17 +13,17 @@ class TFTModel(pl.LightningModule):
         super().__init__()
         self.save_hyperparameters()
         self.config = config
-        D = config.MODEL_CONFIGS["d_model"]
+        D = config.MODEL_CONFIGS["architecture"]["d_model"]
         self.var_select = VariableSelection(input_dim, D)
         self.temporal_blocks = nn.ModuleList([TemporalAttention(D, 
-                               config.MODEL_CONFIGS["n_heads"], 
-                               config.MODEL_CONFIGS["dropout"]) for _ in range(config.MODEL_CONFIGS["n_layers"])])
+                               config.MODEL_CONFIGS["architecture"]["n_heads"], 
+                               config.MODEL_CONFIGS["architecture"]["dropout"]) for _ in range(config.MODEL_CONFIGS["architecture"]["n_layers"])])
         # Static context (optional)
         self.static_embed = nn.Embedding(512, D) if static_dim == 1 else (nn.Linear(static_dim, D) if static_dim > 0 else nn.Identity())
         self.static_gate = GatedResidualNetwork(D, D, D)
         # Output heads per horizon (point forecasts)
         self.heads = nn.ModuleDict({str(h): nn.Linear(D, 1) for h in horizons})
-        self.loss_name = config.MODEL_CONFIGS["loss"]
+        self.loss_name = config.MODEL_CONFIGS["training"]["loss"]
 
     def forward(self, x: Tensor, static: Tensor) -> Tensor:
         # x: [B, L, F]; static: [B, S]
@@ -75,8 +75,8 @@ class TFTModel(pl.LightningModule):
 
     def configure_optimizers(self):
         opt = torch.optim.AdamW(self.parameters(), 
-                                lr=self.config.MODEL_CONFIGS["learning_rate"],
-                                weight_decay=self.config.MODEL_CONFIGS["weight_decay"])
+                                lr=self.config.MODEL_CONFIGS["training"]["learning_rate"],
+                                weight_decay=self.config.MODEL_CONFIGS["training"]["weight_decay"])
         sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=200)
         return {"optimizer": opt, "lr_scheduler": sched}
 

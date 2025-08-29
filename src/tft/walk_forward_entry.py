@@ -21,7 +21,8 @@ and logger setup (from logger import setup_logging), and DatabaseManager (databa
 """
 
 from __future__ import annotations
-
+import os
+import sys
 import numpy as np
 import pandas as pd
 
@@ -29,6 +30,7 @@ import torch
 import pytorch_lightning as pl
 from pytorch_lightning.utilities.types import EVAL_DATALOADERS
 
+sys.path.append(os.path.join(os.path.dirname(__file__), "..", ".."))
 from config.config import Config
 from src.utils.logger import setup_logging
 from src.tft.arch.tft_model import TFTModel
@@ -50,10 +52,10 @@ def walk_forward_train(config: Config):
     ]
 
     trainer = pl.Trainer(
-        max_epochs=getattr(config, "EPOCHS", 30),
+        max_epochs = config.MODEL_CONFIGS.get("training", {}).get("epochs", 15),
         accelerator="gpu" if torch.cuda.is_available() else "cpu",
         devices=1,
-        precision=16 if config.MODEL_CONFIGS["AMP"] else 32,
+        precision=16 if config.MODEL_CONFIGS['training']["amp"] else 32,
         callbacks=callbacks,
         log_every_n_steps=50,
     )
@@ -69,7 +71,7 @@ def walk_forward_train(config: Config):
             logger.info(f"Walk-forward step {i+1}/{len(all_months)} up to {month_end.date()}")
             # In a full implementation, rebuild dm for [train..month_end] windows.
             # Here we simply fine-tune or refit as configured (placeholder).
-            if config.MODEL_CONFIGS["refit"]:
+            if config.MODEL_CONFIGS["training"]["refit"]:
                 model = TFTModel(input_dim=dm.input_dim, static_dim=dm.static_dim, horizons=dm.horizons, config=config)
                 trainer.fit(model, dm)
             else:

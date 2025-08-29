@@ -1,6 +1,6 @@
 import os
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta
 sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
 from config.config import Config
 from config.symbols import SYMBOLS
@@ -39,10 +39,11 @@ SYMBOLS = {
     ]
 }        
 
-symbol = 'WRB'
-start_date = datetime.now().replace(month=1, day=1, year=2023)
+symbol = 'GOOG'
+start_date = datetime.now().replace(month=1, day=1, year=2022)
 #end_date = datetime(year=2025, month=7, day=24)
-end_date = datetime.now()
+end_date_string = "20250712T1136"
+end_date = datetime.strptime(end_date_string, "%Y%m%dT%H%M") + timedelta(minutes=1)
 
 symbol_data = news_collector.collect_interval_data(symbol, start_date, end_date)
 db_manager.insert_news_batch(symbol_data)

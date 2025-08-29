@@ -39,24 +39,29 @@ class Config:
     
     # Model settings
     MODEL_CONFIGS = {
-        'tft': {
+        'data': {
+            'start_date': "2024-01-01",
+            'end_date': "2025-08-25",
             'max_encoder_length': 30,
             'max_prediction_length': 5,
-            'hidden_size': 64,
-            'attention_head_size': 4,
-            'dropout': 0.1,
-            #####
             'lookback': 256,
-            "d_model": 256,     # embedding dimension size
-            "n_heads": 8,       # attention heads
-            "n_layers": 3, 
-            "batch_size": 256,
-            "num_workers": 4,
-            'loss': 'mse', # or huber
+        },
+        'architecture': {
+            'hidden_size': 64,
+            'd_model': 256,
+            'attention_head_size': 4,
+            'n_heads': 8,
+            'n_layers': 3,
+            'dropout': 0.1,
+        },
+        'training': {
+            'epochs': 10,
+            'batch_size': 256,
+            'num_workers': 4,
+            'loss': 'mse',
             'learning_rate': 0.03,
             'weight_decay': 1e4,
             'amp': True,
-            'refit': True # If False, do fine-tune at each step
-
+            'refit': True,
         }
     }

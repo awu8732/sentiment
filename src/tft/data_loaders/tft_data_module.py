@@ -24,12 +24,12 @@ class TFTDataModule(pl.LightningDataModule):
         # Load frames
         sp, sf, mf, cf = build_feature_frames(
             db=self.db,
-            start=self.cfg.START_DATE,
-            end=self.cfg.END_DATE,
+            start=self.cfg.MODEL_CONFIGS['data']['start_date'],
+            end=self.cfg.MODEL_CONFIGS['data']['end_date'],
             exclude_cols={
-                'sentiment': ['id', 'timestamp', 'symbol', 'created_at'],
-                'market': ['id', 'timestamp', 'created_at'],
-                'cross': ['id', 'timestamp', 'symbol', 'created_at']
+                'sentiment': ['id', 'created_at'],
+                'market': ['id', 'created_at'],
+                'cross': ['id', 'created_at']
             },
         )
         # Compute targets from stock_prices
@@ -88,7 +88,7 @@ class TFTDataModule(pl.LightningDataModule):
         def build_indices(frame: pd.DataFrame, end_time: pd.Timestamp) -> List[int]:
             frame = frame.sort_values(["symbol", "timestamp"]).reset_index(drop=True)
             starts: List[int] = []
-            L = self.cfg.MODEL_CONFIGS["lookback"]
+            L = self.cfg.MODEL_CONFIGS['data']["lookback"]
             for sym, grp in frame.groupby("symbol"):
                 idxs = grp.index.values
                 # only consider indices where end index < end_time
@@ -105,7 +105,7 @@ class TFTDataModule(pl.LightningDataModule):
 
         self.ds_train = TFTDataset(
             df_seq=df_train,
-            lookback=self.cfg.MODEL_CONFIGS["lookback"],
+            lookback=self.cfg.MODEL_CONFIGS["data"]["lookback"],
             horizons_steps={1: 1, 5: 5},  # not used directly; targets are daily computed
             feature_cols=feature_cols,
             static_cols=static_cols,
@@ -114,7 +114,7 @@ class TFTDataModule(pl.LightningDataModule):
         )
         self.ds_val = TFTDataset(
             df_seq=df_val,
-            lookback=self.cfg.MODEL_CONFIGS["lookback"],
+            lookback=self.cfg.MODEL_CONFIGS["data"]["lookback"],
             horizons_steps={1: 1, 5: 5},
             feature_cols=feature_cols,
             static_cols=static_cols,
@@ -123,7 +123,7 @@ class TFTDataModule(pl.LightningDataModule):
         )
         self.ds_test = TFTDataset(
             df_seq=df_test,
-            lookback=self.cfg.MODEL_CONFIGS["lookback"],
+            lookback=self.cfg.MODEL_CONFIGS["data"]["lookback"],
             horizons_steps={1: 1, 5: 5},
             feature_cols=feature_cols,
             static_cols=static_cols,
@@ -139,19 +139,19 @@ class TFTDataModule(pl.LightningDataModule):
     # Lightning hooks
     def train_dataloader(self):
         return DataLoader(self.ds_train, 
-                          batch_size=self.cfg.MODEL_CONFIGS["batch_size"], 
-                          num_workers=self.cfg.MODEL_CONFIGS["num_workers"], 
+                          batch_size=self.cfg.MODEL_CONFIGS['training']["batch_size"], 
+                          num_workers=self.cfg.MODEL_CONFIGS['training']["num_workers"], 
                           shuffle=True, 
                           drop_last=True)
 
     def val_dataloader(self):
         return DataLoader(self.ds_val, 
-                          batch_size=self.cfg.MODEL_CONFIGS["batch_size"],  
-                          num_workers=self.cfg.MODEL_CONFIGS["num_workers"],
+                          batch_size=self.cfg.MODEL_CONFIGS['training']["batch_size"],  
+                          num_workers=self.cfg.MODEL_CONFIGS['training']["num_workers"],
                           shuffle=False)
 
     def test_dataloader(self):
         return DataLoader(self.ds_test, 
-                          batch_size=self.cfg.MODEL_CONFIGS["batch_size"],  
-                          num_workers=self.cfg.MODEL_CONFIGS["num_workers"],
+                          batch_size=self.cfg.MODEL_CONFIGS['training']["batch_size"],  
+                          num_workers=self.cfg.MODEL_CONFIGS['training']["num_workers"],
                           shuffle=False)

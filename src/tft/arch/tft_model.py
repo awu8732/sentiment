@@ -24,6 +24,7 @@ class TFTModel(pl.LightningModule):
         # Output heads per horizon (point forecasts)
         self.heads = nn.ModuleDict({str(h): nn.Linear(D, 1) for h in horizons})
         self.loss_name = config.MODEL_CONFIGS["training"]["loss"]
+        self.log_interval = config.MODEL_CONFIGS["training"]["log_interval"]
 
     def forward(self, x: Tensor, static: Tensor) -> Tensor:
         # x: [B, L, F]; static: [B, S]
@@ -65,9 +66,11 @@ class TFTModel(pl.LightningModule):
         loss = self._loss(yhat, y)
         if torch.isnan(loss):
             print(f"NaN loss at batch {batch_idx}, yhat min/max: {yhat.min().item()}/{yhat.max().item()}, y min/max: {y.min().item()}/{y.max().item()}")
-            
-        self.log("train_loss", loss, prog_bar=True)
-        self.validate_batch_data(batch)
+        
+        # log every n batches
+        if batch_idx % self.log_interval == 0:
+            self.log("train_loss", loss, prog_bar=True)
+            self.validate_batch_data(batch)
         return loss
 
     def validation_step(self, batch, batch_idx):

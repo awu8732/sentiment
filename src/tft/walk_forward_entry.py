@@ -39,10 +39,6 @@ from src.tft.helpers.debug_training import debug_training_data
 
 from pytorch_lightning.callbacks import TQDMProgressBar
 
-class MyProgressBar(TQDMProgressBar):
-    def __init__(self, refresh_rate=50):
-        super().__init__(refresh_rate=refresh_rate)
-
 # -----------------------------
 # Walk-forward training
 # -----------------------------
@@ -65,7 +61,6 @@ def walk_forward_train(config: Config):
         #accelerator="cpu",
         devices=1,
         precision=16 if config.MODEL_CONFIGS['training']["amp"] else 32,
-        #callbacks=callbacks + [MyProgressBar(refresh_rate=50)],
         callbacks=callbacks,
         log_every_n_steps=50,
     )

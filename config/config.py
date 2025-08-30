@@ -56,12 +56,13 @@ class Config:
         },
         'training': {
             'epochs': 10,
-            'batch_size': 256,
+            'batch_size': 512,
             'num_workers': 4,
             'loss': 'mse',
-            'learning_rate': 0.03,
-            'weight_decay': 1e4,
+            'learning_rate': 1e-5,
+            'weight_decay': 1e-4,
             'amp': True,
             'refit': True,
+            'log_interval': 50
         }
     }

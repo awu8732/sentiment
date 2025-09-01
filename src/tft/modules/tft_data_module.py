@@ -132,7 +132,7 @@ class TFTDataModule(pl.LightningDataModule):
         return DataLoader(self.ds_train, 
                           batch_size=self.cfg.MODEL_CONFIGS['training']["batch_size"], 
                           #num_workers=self.cfg.MODEL_CONFIGS['training']["num_workers"], 
-                          num_workers=1,
+                          num_workers=2,
                           shuffle=True, 
                           drop_last=True)
 
@@ -140,12 +140,12 @@ class TFTDataModule(pl.LightningDataModule):
         return DataLoader(self.ds_val, 
                           batch_size=self.cfg.MODEL_CONFIGS['training']["batch_size"],  
                           #num_workers=self.cfg.MODEL_CONFIGS['training']["num_workers"], 
-                          num_workers=1,
+                          num_workers=2,
                           shuffle=False)
 
     def test_dataloader(self):
         return DataLoader(self.ds_test, 
                           batch_size=self.cfg.MODEL_CONFIGS['training']["batch_size"],  
                           #num_workers=self.cfg.MODEL_CONFIGS['training']["num_workers"], 
-                          num_workers=1,
+                          num_workers=2,
                           shuffle=False)

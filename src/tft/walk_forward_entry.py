@@ -1,95 +1,138 @@
-"""
-Temporal Fusion Transformer (TFT) template
-- DataModule (SQLite via DatabaseManager)
-- Model skeleton (TFT-ish: variable selection, GRN blocks, temporal attention)
-- Loss (MSE + optional Huber)
-- Walk-forward loop (time-aware 70/15/15 + monthly refit/fine-tune)
-
-Notes you confirmed:
-1) Per-asset targets, log returns over 1d and 5d.
-2) Hourly modeling cadence.
-3) Use engineered features only for inputs: sentiment_features, market_features, cross_symbol_features.
-   Exclude obvious non-features like: id, timestamp, symbol, url/title/etc.
-4) Forward-fill with missingness indicators + time-since-last-seen.
-5) Rolling z-score per symbol for features; do not normalize volumes/levels you care to keep (we exclude raw price-based inputs anyway).
-6) Splits: 70/15/15; walk-forward with monthly step; default = refit (full retrain) with option to fine-tune.
-7) Loss: choose MSE or Huber (configurable).
-8) Evaluation adds correlation, directional accuracy, basic portfolio aggregation.
-
-You will need your own Config class (from config.config import Config),
-and logger setup (from logger import setup_logging), and DatabaseManager (database.DatabaseManager).
-"""
-
-from __future__ import annotations
 import os
 import sys
 import numpy as np
 import pandas as pd
-
-import torch
-import pytorch_lightning as pl
-from pytorch_lightning.utilities.types import EVAL_DATALOADERS
+from datetime import datetime, timedelta
+from typing import Dict, List, Optional, Tuple
+import warnings
+import pickle
 
 sys.path.append(os.path.join(os.path.dirname(__file__), "..", ".."))
 from config.config import Config
-from src.utils.logger import setup_logging
-from src.tft.arch.tft_model import TFTModel
-from src.tft.data_loaders import TFTDataModule
-from src.tft.helpers.debug_training import debug_training_data
-
-from pytorch_lightning.callbacks import TQDMProgressBar
+from src.tft.modules.walk_forward_trainer import WalkForwardTrainer
 
 # -----------------------------
-# Walk-forward training
+# Main training function
 # -----------------------------
-
-def walk_forward_train(config: Config):
-    logger = setup_logging(config)
-    dm = TFTDataModule(config)
-    dm.setup()
-    dm.prepare_data()
-
-    model = TFTModel(input_dim=dm.input_dim, static_dim=dm.static_dim, horizons=dm.horizons, config=config)
-    callbacks = [
-        pl.callbacks.ModelCheckpoint(monitor="val_loss", save_top_k=1, mode="min"),
-        pl.callbacks.EarlyStopping(monitor="val_loss", patience=5, mode="min"),
-    ]
-
-    trainer = pl.Trainer(
-        max_epochs = config.MODEL_CONFIGS.get("training", {}).get("epochs", 15),
-        accelerator="gpu" if torch.cuda.is_available() else "cpu",
-        #accelerator="cpu",
-        devices=1,
-        precision=16 if config.MODEL_CONFIGS['training']["amp"] else 32,
-        callbacks=callbacks,
-        log_every_n_steps=50,
-    )
-
-    # Single 70/15/15 fit
-    trainer.fit(model, dm)
-    trainer.test(model, dataloaders=dm.test_dataloader())
-
-    # Monthly walk-forward (refit by default)
-    if getattr(config, "DO_WALK_FORWARD", True):
-        all_months = pd.date_range(dm.t_split["val_end"], dm.t_split["test_end"], freq="M")
-        for i, month_end in enumerate(all_months):
-            logger.info(f"Walk-forward step {i+1}/{len(all_months)} up to {month_end.date()}")
-            # In a full implementation, rebuild dm for [train..month_end] windows.
-            # Here we simply fine-tune or refit as configured (placeholder).
-            if config.MODEL_CONFIGS["training"]["refit"]:
-                model = TFTModel(input_dim=dm.input_dim, static_dim=dm.static_dim, horizons=dm.horizons, config=config)
-                trainer.fit(model, dm)
-            else:
-                trainer.fit(model, dm)
-            trainer.validate(model, dataloaders=dm.val_dataloader())
-
-    return model
+def run_walk_forward_training(config: Config) -> Dict:
+    """Main entry point for walk-forward training"""
+    trainer = WalkForwardTrainer(config)
+    results = trainer.walk_forward_train()
+    
+    # Save results
+    results_df = trainer.save_results("walk_forward_results.pkl")
+    
+    return {
+        "final_model": results["model"],
+        "results_dataframe": results_df,
+        "all_results": results["results"]
+    }
 
 # -----------------------------
-# Entry point example
+# Additional utility functions
 # -----------------------------
+def analyze_walk_forward_results(results_path: str = "walk_forward_results.pkl") -> pd.DataFrame:
+    """Load and analyze walk-forward results"""
+    with open(results_path, "rb") as f:
+        results = pickle.load(f)
+    
+    df = pd.DataFrame(results)
+    
+    print("Walk-Forward Analysis")
+    print("=" * 50)
+    
+    # Performance metrics over time
+    import matplotlib.pyplot as plt
+    
+    if len(df) > 1:
+        fig, axes = plt.subplots(2, 2, figsize=(15, 10))
+        
+        # Correlation trends
+        for i, horizon in enumerate(["1d", "5d"]):
+            ax = axes[0, i]
+            corr_col = f"test_{horizon}_corr"
+            if corr_col in df.columns:
+                df.plot(x="step", y=corr_col, ax=ax, marker="o")
+                ax.set_title(f"{horizon} Test Correlation")
+                ax.set_ylabel("Correlation")
+                ax.grid(True, alpha=0.3)
+        
+        # Directional accuracy trends
+        for i, horizon in enumerate(["1d", "5d"]):
+            ax = axes[1, i]
+            dir_col = f"test_{horizon}_dir_acc"
+            if dir_col in df.columns:
+                df.plot(x="step", y=dir_col, ax=ax, marker="s", color="orange")
+                ax.set_title(f"{horizon} Directional Accuracy")
+                ax.set_ylabel("Accuracy")
+                ax.axhline(y=0.5, color="red", linestyle="--", alpha=0.5, label="Random")
+                ax.legend()
+                ax.grid(True, alpha=0.3)
+        
+        plt.tight_layout()
+        plt.savefig("walk_forward_analysis.png", dpi=150, bbox_inches="tight")
+        plt.show()
+    
+    # Summary statistics
+    summary_stats = {}
+    for horizon in ["1d", "5d"]:
+        for metric in ["corr", "dir_acc", "mse", "portfolio_ret"]:
+            col = f"test_{horizon}_{metric}"
+            if col in df.columns:
+                values = df[col].dropna()
+                if len(values) > 0:
+                    summary_stats[f"{horizon}_{metric}_mean"] = values.mean()
+                    summary_stats[f"{horizon}_{metric}_std"] = values.std()
+                    summary_stats[f"{horizon}_{metric}_best"] = values.max() if metric != "mse" else values.min()
+    
+    print("\nSummary Statistics:")
+    for key, value in summary_stats.items():
+        print(f"  {key}: {value:.4f}")
+    
+    return df
+
+def compare_refit_vs_finetune(results_path: str = "walk_forward_results.pkl"):
+    """Compare performance between refit and fine-tune strategies"""
+    with open(results_path, "rb") as f:
+        results = pickle.load(f)
+    
+    df = pd.DataFrame(results)
+    
+    if "type" not in df.columns:
+        print("No model type information available")
+        return
+    
+    refit_results = df[df["type"] == "refit"]
+    finetune_results = df[df["type"] == "fine_tune"]
+    
+    print("Refit vs Fine-tune Comparison")
+    print("=" * 50)
+    
+    for horizon in ["1d", "5d"]:
+        print(f"\n{horizon.upper()} Horizon:")
+        for metric in ["corr", "dir_acc"]:
+            col = f"test_{horizon}_{metric}"
+            if col in df.columns:
+                refit_mean = refit_results[col].mean() if len(refit_results) > 0 else 0
+                finetune_mean = finetune_results[col].mean() if len(finetune_results) > 0 else 0
+                
+                print(f"  {metric:12} - Refit: {refit_mean:.4f}, Fine-tune: {finetune_mean:.4f}")
+
 if __name__ == "__main__":
+    # Example usage
     cfg = Config()
-    setup_logging(cfg)
-    #print(debug_training_data(cfg))
-    model = walk_forward_train(cfg)
+    cfg.DO_WALK_FORWARD = True
+    
+    # Run walk-forward training
+    results = run_walk_forward_training(cfg)
+    
+    print("\n" + "="*60)
+    print("WALK-FORWARD TRAINING COMPLETED")
+    print("="*60)
+    print(f"Final model: {type(results['final_model'])}")
+    print(f"Results shape: {results['results_dataframe'].shape}")
+    print(f"Total steps: {len(results['all_results'])}")
+    
+    # Analyze results
+    print("\nAnalyzing results...")
+    analyze_walk_forward_results()

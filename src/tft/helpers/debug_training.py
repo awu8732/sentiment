@@ -6,7 +6,7 @@ import pandas as pd
 from typing import List
 sys.path.append(os.path.join(os.path.dirname(__file__), "..", ".."))
 from config.config import Config
-from src.tft.utility import build_feature_frames, compute_log_returns, rolling_zscore_2, enhanced_ff_with_indicators
+from tft.helpers.utility import build_feature_frames, compute_log_returns, rolling_zscore_2, enhanced_ff_with_indicators
 
 def debug_data_pipeline(df_final: pd.DataFrame, target_cols: List[str], feature_cols: List[str]):
     """Comprehensive debugging for NaN issues in your pipeline"""

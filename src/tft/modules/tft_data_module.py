@@ -8,7 +8,7 @@ from config.config import Config
 from src.utils.logger import setup_logging
 from src.data.database import DatabaseManager
 from src.tft.data_loaders.tft_dataset import TFTDataset
-from src.tft.utility import build_feature_frames, build_indices, compute_log_returns, rolling_zscore_2, enhanced_ff_with_indicators
+from src.tft.helpers.utility import build_feature_frames, build_indices, compute_log_returns, rolling_zscore_2, enhanced_ff_with_indicators
 
 class TFTDataModule(pl.LightningDataModule):
     def __init__(self, config: Config):

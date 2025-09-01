@@ -1,0 +1,451 @@
+import os
+import sys
+import numpy as np
+import pandas as pd
+from typing import Dict, List, Optional, Tuple
+
+import torch
+import pytorch_lightning as pl
+from pytorch_lightning.callbacks import ModelCheckpoint, EarlyStopping
+from torch.utils.data import DataLoader
+from sklearn.metrics import accuracy_score
+import pickle
+
+sys.path.append(os.path.join(os.path.dirname(__file__), "..", ".."))
+from config.config import Config
+from src.utils.logger import setup_logging
+from src.tft.arch.tft_model import TFTModel
+from src.tft.modules.walk_forward_data_module import WalkForwardDataModule
+
+class WalkForwardTrainer:
+    """Manages walk-forward training with proper time window management"""
+    
+    def __init__(self, config: Config):
+        self.config = config
+        self.logger = setup_logging(config)
+        self.results = []
+        
+    def evaluate_predictions(self, model: TFTModel, dataloader: DataLoader, 
+                           split_name: str) -> Dict:
+        """Comprehensive evaluation including correlation and directional accuracy"""
+        if dataloader is None or len(dataloader.dataset) == 0:
+            return {}
+            
+        model.eval()
+        all_preds = []
+        all_targets = []
+        
+        with torch.no_grad():
+            for batch in dataloader:
+                x, static, y = batch
+                yhat = model(x, static)
+                all_preds.append(yhat.cpu().numpy())
+                all_targets.append(y.cpu().numpy())
+        
+        if not all_preds:
+            return {}
+            
+        preds = np.concatenate(all_preds, axis=0)  # [N, H]
+        targets = np.concatenate(all_targets, axis=0)  # [N, H]
+        
+        results = {}
+        horizon_names = ["1d", "5d"]
+        
+        for i, horizon in enumerate(horizon_names):
+            pred_h = preds[:, i]
+            target_h = targets[:, i]
+            
+            # Remove any remaining NaNs
+            valid_mask = ~(np.isnan(pred_h) | np.isnan(target_h) | np.isinf(pred_h) | np.isinf(target_h))
+            if valid_mask.sum() == 0:
+                continue
+                
+            pred_clean = pred_h[valid_mask]
+            target_clean = target_h[valid_mask]
+            
+            # Correlation (Pearson)
+            if len(pred_clean) > 1:
+                correlation = np.corrcoef(pred_clean, target_clean)[0, 1]
+                if np.isnan(correlation):
+                    correlation = 0.0
+            else:
+                correlation = 0.0
+                
+            # Directional accuracy
+            pred_sign = np.sign(pred_clean)
+            target_sign = np.sign(target_clean)
+            dir_accuracy = accuracy_score(target_sign, pred_sign) if len(pred_sign) > 0 else 0.0
+            
+            # Loss metrics
+            mse = np.mean((pred_clean - target_clean) ** 2)
+            mae = np.mean(np.abs(pred_clean - target_clean))
+            
+            # Portfolio metrics (simple equal-weighted)
+            portfolio_return = np.mean(pred_clean * target_clean)  # bet in direction of prediction
+            
+            results[f"{split_name}_{horizon}_corr"] = correlation
+            results[f"{split_name}_{horizon}_dir_acc"] = dir_accuracy
+            results[f"{split_name}_{horizon}_mse"] = mse
+            results[f"{split_name}_{horizon}_mae"] = mae
+            results[f"{split_name}_{horizon}_portfolio_ret"] = portfolio_return
+            
+        return results
+    
+    def create_fine_tuning_model(self, base_model: TFTModel, config: Config) -> TFTModel:
+        """Create model for fine-tuning with frozen layers and reduced LR"""
+        # Create new model with same architecture
+        new_model = TFTModel(
+            input_dim=base_model.hparams.input_dim,
+            static_dim=base_model.hparams.static_dim,
+            horizons=base_model.hparams.horizons,
+            config=config
+        )
+        
+        # Load state dict from base model
+        new_model.load_state_dict(base_model.state_dict())
+        
+        # Freeze earlier layers (keep variable selection and first few temporal blocks frozen)
+        # Only fine-tune the last temporal block and output heads
+        for param in new_model.var_select.parameters():
+            param.requires_grad = False
+            
+        # Freeze all but last temporal block
+        n_blocks = len(new_model.temporal_blocks)
+        for i, block in enumerate(new_model.temporal_blocks):
+            if i < n_blocks - 1:  # Freeze all but the last block
+                for param in block.parameters():
+                    param.requires_grad = False
+        
+        # Keep static processing and heads trainable
+        trainable_params = sum(p.numel() for p in new_model.parameters() if p.requires_grad)
+        total_params = sum(p.numel() for p in new_model.parameters())
+        
+        self.logger.info(f"Fine-tuning mode: {trainable_params}/{total_params} parameters trainable "
+                        f"({100*trainable_params/total_params:.1f}%)")
+        
+        return new_model
+    
+    def get_fine_tune_config(self, base_config: Config) -> Config:
+        """Create config for fine-tuning with reduced learning rate"""
+        # Create a copy of config for fine-tuning
+        ft_config = Config()
+        ft_config.MODEL_CONFIGS = base_config.MODEL_CONFIGS.copy()
+        ft_config.DATABASE_PATH = base_config.DATABASE_PATH
+        
+        # Reduce learning rate and epochs for fine-tuning
+        ft_config.MODEL_CONFIGS["training"]["learning_rate"] *= 0.1
+        ft_config.MODEL_CONFIGS["training"]["epochs"] = max(3, base_config.MODEL_CONFIGS["training"]["epochs"] // 3)
+        
+        return ft_config
+    
+    def walk_forward_train(self) -> Dict:
+        """Main walk-forward training loop"""
+        self.logger.info("Starting walk-forward training")
+        
+        # Initial data module for determining time ranges
+        initial_dm = WalkForwardDataModule(self.config)
+        initial_dm.setup()
+        initial_dm.prepare_data()
+        
+        # Get all unique timestamps for walk-forward windows
+        all_times = pd.to_datetime(initial_dm.df_processed["timestamp"]).sort_values().unique()
+        n_times = len(all_times)
+        
+        if n_times < 100:  # Safety check
+            raise ValueError(f"Insufficient data: only {n_times} timestamps available")
+        
+        # Initial 70/15/15 split
+        initial_train_end = all_times[int(0.70 * n_times)]
+        initial_val_end = all_times[int(0.85 * n_times)]
+        initial_test_end = all_times[-1]
+        
+        self.logger.info(f"Initial split: Train until {initial_train_end.date()}, "
+                        f"Val until {initial_val_end.date()}, Test until {initial_test_end.date()}")
+        
+        # ========================
+        # Initial Model Training
+        # ========================
+        self.logger.info("Training initial model on 70/15/15 split")
+        
+        # Setup initial data module
+        initial_dm.setup_splits(initial_train_end, initial_val_end, initial_test_end)
+        
+        # Create and train initial model
+        model = TFTModel(
+            input_dim=initial_dm.input_dim,
+            static_dim=initial_dm.static_dim,
+            horizons=initial_dm.horizons,
+            config=self.config
+        )
+        
+        callbacks = [
+            ModelCheckpoint(monitor="val_loss", save_top_k=1, mode="min", 
+                          filename="initial-{epoch:02d}-{val_loss:.4f}"),
+            EarlyStopping(monitor="val_loss", patience=5, mode="min"),
+        ]
+        
+        trainer = pl.Trainer(
+            max_epochs=self.config.MODEL_CONFIGS["training"]["epochs"],
+            accelerator="gpu" if torch.cuda.is_available() else "cpu",
+            devices=1,
+            precision=16 if self.config.MODEL_CONFIGS['training']["amp"] else 32,
+            callbacks=callbacks,
+            log_every_n_steps=self.config.MODEL_CONFIGS["training"]["log_interval"],
+            enable_progress_bar=True,
+        )
+        
+        # Initial training
+        trainer.fit(model, initial_dm)
+        
+        # Initial evaluation
+        initial_results = self.evaluate_model(model, initial_dm, "initial")
+        self.results.append({
+            "step": 0,
+            "type": "initial",
+            "train_end": initial_train_end,
+            "val_end": initial_val_end,
+            "test_end": initial_test_end,
+            **initial_results
+        })
+        
+        # ========================
+        # Walk-Forward Loop
+        # ========================
+        if not getattr(self.config, "DO_WALK_FORWARD", True):
+            self.logger.info("Walk-forward disabled, returning initial model")
+            return {"model": model, "results": self.results}
+        
+        # Generate monthly walk-forward windows
+        walk_forward_dates = self.generate_walk_forward_dates(
+            initial_val_end, initial_test_end
+        )
+        
+        self.logger.info(f"Starting walk-forward with {len(walk_forward_dates)} steps")
+        
+        current_model = model
+        
+        for step, (wf_train_end, wf_val_end, wf_test_end) in enumerate(walk_forward_dates):
+            self.logger.info(f"\n{'='*60}")
+            self.logger.info(f"Walk-forward step {step+1}/{len(walk_forward_dates)}")
+            self.logger.info(f"Train: {initial_dm.df_processed['timestamp'].min().date()} -> {wf_train_end.date()}")
+            self.logger.info(f"Val: {wf_train_end.date()} -> {wf_val_end.date()}")
+            self.logger.info(f"Test: {wf_val_end.date()} -> {wf_test_end.date()}")
+            self.logger.info(f"{'='*60}")
+            
+            try:
+                # Create new data module for this window
+                wf_dm = WalkForwardDataModule(
+                    self.config,
+                    custom_start=self.config.MODEL_CONFIGS['data']['start_date'],
+                    custom_end=wf_test_end.strftime('%Y-%m-%d')
+                )
+                wf_dm.setup()
+                wf_dm.prepare_data()
+                wf_dm.setup_splits(wf_train_end, wf_val_end, wf_test_end)
+                
+                # Check if we have enough data
+                if (wf_dm.ds_train is None or len(wf_dm.ds_train) == 0 or 
+                    wf_dm.ds_val is None or len(wf_dm.ds_val) == 0):
+                    self.logger.warning(f"Insufficient data for step {step+1}, skipping")
+                    continue
+                
+                # Decide: Refit or Fine-tune
+                if self.config.MODEL_CONFIGS["training"]["refit"]:
+                    step_model = self._refit_model(wf_dm, step)
+                    step_type = "refit"
+                else:
+                    step_model = self._fine_tune_model(current_model, wf_dm, step)
+                    step_type = "fine_tune"
+                
+                # Evaluate on this window
+                step_results = self.evaluate_model(step_model, wf_dm, f"step_{step+1}")
+                
+                # Store results
+                self.results.append({
+                    "step": step + 1,
+                    "type": step_type,
+                    "train_end": wf_train_end,
+                    "val_end": wf_val_end,
+                    "test_end": wf_test_end,
+                    "train_samples": len(wf_dm.ds_train) if wf_dm.ds_train else 0,
+                    "val_samples": len(wf_dm.ds_val) if wf_dm.ds_val else 0,
+                    "test_samples": len(wf_dm.ds_test) if wf_dm.ds_test else 0,
+                    **step_results
+                })
+                
+                current_model = step_model
+                
+                # Log progress
+                test_1d_corr = step_results.get('test_1d_corr', 0)
+                test_5d_corr = step_results.get('test_5d_corr', 0)
+                self.logger.info(f"Step {step+1} completed. Test correlations - 1d: {test_1d_corr:.4f}, 5d: {test_5d_corr:.4f}")
+                
+            except Exception as e:
+                self.logger.error(f"Error in walk-forward step {step+1}: {str(e)}")
+                # Continue with next step rather than failing completely
+                continue
+            
+        return {"model": current_model, "results": self.results}
+    
+    def _refit_model(self, dm: WalkForwardDataModule, step: int) -> TFTModel:
+        """Refit model from scratch"""
+        self.logger.info(f"Refitting model from scratch for step {step+1}")
+        
+        model = TFTModel(
+            input_dim=dm.input_dim,
+            static_dim=dm.static_dim,
+            horizons=dm.horizons,
+            config=self.config
+        )
+        
+        callbacks = [
+            ModelCheckpoint(monitor="val_loss", save_top_k=1, mode="min",
+                          filename=f"refit-step-{step+1}-{{epoch:02d}}-{{val_loss:.4f}}"),
+            EarlyStopping(monitor="val_loss", patience=5, mode="min"),
+        ]
+        
+        trainer = pl.Trainer(
+            max_epochs=self.config.MODEL_CONFIGS["training"]["epochs"],
+            accelerator="gpu" if torch.cuda.is_available() else "cpu",
+            devices=1,
+            precision=16 if self.config.MODEL_CONFIGS['training']["amp"] else 32,
+            callbacks=callbacks,
+            log_every_n_steps=self.config.MODEL_CONFIGS["training"]["log_interval"],
+            enable_progress_bar=True,
+        )
+        
+        trainer.fit(model, dm)
+        return model
+    
+    def _fine_tune_model(self, base_model: TFTModel, dm: WalkForwardDataModule, step: int) -> TFTModel:
+        """Fine-tune existing model"""
+        self.logger.info(f"Fine-tuning model for step {step+1}")
+        
+        # Create fine-tuning config
+        ft_config = self.get_fine_tune_config(self.config)
+        
+        # Create fine-tuning model
+        ft_model = self.create_fine_tuning_model(base_model, ft_config)
+        
+        callbacks = [
+            ModelCheckpoint(monitor="val_loss", save_top_k=1, mode="min",
+                          filename=f"finetune-step-{step+1}-{{epoch:02d}}-{{val_loss:.4f}}"),
+            EarlyStopping(monitor="val_loss", patience=3, mode="min"),
+        ]
+        
+        trainer = pl.Trainer(
+            max_epochs=ft_config.MODEL_CONFIGS["training"]["epochs"],
+            accelerator="gpu" if torch.cuda.is_available() else "cpu",
+            devices=1,
+            precision=16 if ft_config.MODEL_CONFIGS['training']["amp"] else 32,
+            callbacks=callbacks,
+            log_every_n_steps=ft_config.MODEL_CONFIGS["training"]["log_interval"],
+            enable_progress_bar=True,
+        )
+        
+        trainer.fit(ft_model, dm)
+        return ft_model
+    
+    def generate_walk_forward_dates(self, val_end: pd.Timestamp, 
+                                  final_end: pd.Timestamp) -> List[Tuple[pd.Timestamp, pd.Timestamp, pd.Timestamp]]:
+        """Generate monthly walk-forward date ranges with growing windows"""
+        dates = []
+        current_date = val_end
+        
+        # Calculate step size (monthly)
+        step_size = pd.DateOffset(months=1)
+        val_duration = pd.DateOffset(days=15)  # 2-week validation window
+        test_duration = pd.DateOffset(days=15)  # 2-week test window
+        
+        while current_date < final_end:
+            # Growing window approach: train window keeps expanding
+            wf_train_end = current_date
+            wf_val_end = min(current_date + val_duration, final_end)
+            wf_test_end = min(wf_val_end + test_duration, final_end)
+            
+            # Only add if we have meaningful test period
+            if wf_test_end > wf_val_end and (wf_test_end - wf_val_end).days >= 7:
+                dates.append((wf_train_end, wf_val_end, wf_test_end))
+            
+            # Move forward by step size
+            current_date += step_size
+            
+        return dates
+    
+    def evaluate_model(self, model: TFTModel, dm: WalkForwardDataModule, prefix: str) -> Dict:
+        """Evaluate model on all available splits"""
+        results = {}
+        
+        # Evaluate on train set
+        if dm.ds_train is not None and len(dm.ds_train) > 0:
+            train_results = self.evaluate_predictions(model, dm.train_dataloader(), "train")
+            results.update(train_results)
+        
+        # Evaluate on validation set
+        if dm.ds_val is not None and len(dm.ds_val) > 0:
+            val_results = self.evaluate_predictions(model, dm.val_dataloader(), "val")
+            results.update(val_results)
+        
+        # Evaluate on test set
+        if dm.ds_test is not None and len(dm.ds_test) > 0:
+            test_results = self.evaluate_predictions(model, dm.test_dataloader(), "test")
+            results.update(test_results)
+        
+        return results
+    
+    def save_results(self, output_path: str = "walk_forward_results.pkl"):
+        """Save walk-forward results"""
+        results_df = pd.DataFrame(self.results)
+        
+        # Save as both pickle and CSV
+        with open(output_path, 'wb') as f:
+            pickle.dump(self.results, f)
+        
+        csv_path = output_path.replace('.pkl', '.csv')
+        results_df.to_csv(csv_path, index=False)
+        
+        self.logger.info(f"Results saved to {output_path} and {csv_path}")
+        
+        # Log summary statistics
+        self.print_results_summary(results_df)
+        
+        return results_df
+    
+    def print_results_summary(self, results_df: pd.DataFrame):
+        """Print summary of walk-forward results"""
+        self.logger.info("\n" + "="*80)
+        self.logger.info("WALK-FORWARD RESULTS SUMMARY")
+        self.logger.info("="*80)
+        
+        # Overall statistics
+        for horizon in ["1d", "5d"]:
+            self.logger.info(f"\n{horizon.upper()} HORIZON RESULTS:")
+            for metric in ["corr", "dir_acc", "mse", "portfolio_ret"]:
+                col = f"test_{horizon}_{metric}"
+                if col in results_df.columns:
+                    values = results_df[col].dropna()
+                    if len(values) > 0:
+                        mean_val = values.mean()
+                        std_val = values.std()
+                        min_val = values.min()
+                        max_val = values.max()
+                        self.logger.info(f"  {metric:12}: {mean_val:7.4f} ± {std_val:6.4f} "
+                                       f"[{min_val:7.4f}, {max_val:7.4f}]")
+        
+        # Performance over time trend
+        if len(results_df) > 1:
+            self.logger.info("\nPERFORMANCE TRENDS:")
+            for horizon in ["1d", "5d"]:
+                corr_col = f"test_{horizon}_corr"
+                if corr_col in results_df.columns:
+                    values = results_df[corr_col].dropna()
+                    if len(values) >= 2:
+                        first_val = values.iloc[0]
+                        last_3_mean = values.tail(min(3, len(values))).mean()
+                        trend = "improving" if last_3_mean > first_val else "declining"
+                        self.logger.info(f"  {horizon} correlation: {first_val:.4f} -> {last_3_mean:.4f} ({trend})")
+        
+        # Model type breakdown
+        refit_steps = len(results_df[results_df["type"] == "refit"])
+        finetune_steps = len(results_df[results_df["type"] == "fine_tune"])
+        self.logger.info(f"\nMODEL UPDATES: {refit_steps} refits, {finetune_steps} fine-tunes")

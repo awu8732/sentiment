@@ -1,3 +1,5 @@
+import os
+import sys
 import pytorch_lightning as pl
 import torch
 import torch.nn.functional as F
@@ -5,8 +7,9 @@ from typing import Sequence
 from torch import nn, Tensor
 
 from config.config import Config
-from src.tft.modules import GatedResidualNetwork, TemporalAttention, VariableSelection
-
+from .grn import GatedResidualNetwork
+from .temporal_attention import TemporalAttention
+from .variable_selection import VariableSelection
 
 class TFTModel(pl.LightningModule):
     def __init__(self, input_dim: int, static_dim: int, horizons: Sequence[int], config: Config = Config()):

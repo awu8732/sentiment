@@ -55,7 +55,7 @@ class Config:
             'dropout': 0.1,
         },
         'training': {
-            'epochs': 10,
+            'epochs': 5,
             'batch_size': 512,
             'num_workers': 4,
             'loss': 'mse',

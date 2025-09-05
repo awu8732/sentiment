@@ -1,6 +1,7 @@
-config: !!python/object:config.config.Config {}
+config: !!python/object:config.config.Config
+  DO_WALK_FORWARD: true
 horizons:
 - 1
 - 5
-input_dim: 54
-static_dim: 1
+input_dim: 80
+static_dim: 2

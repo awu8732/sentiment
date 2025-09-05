@@ -25,72 +25,73 @@ class WalkForwardTrainer:
         self.logger = setup_logging(config)
         self.results = []
         
-    def evaluate_predictions(self, model: TFTModel, dataloader: DataLoader, 
-                           split_name: str) -> Dict:
+    def evaluate_predictions(self, model: TFTModel, dataloader: DataLoader,
+                            split_name: str) -> Dict:
         """Comprehensive evaluation including correlation and directional accuracy"""
         if dataloader is None or len(dataloader.dataset) == 0:
             return {}
             
         model.eval()
+        device = next(model.parameters()).device
         all_preds = []
         all_targets = []
-        
-        with torch.no_grad():
+
+        with torch.inference_mode():
             for batch in dataloader:
-                x, static, y = batch
+                x, static, y = [t.to(device) for t in batch]
                 yhat = model(x, static)
-                all_preds.append(yhat.cpu().numpy())
-                all_targets.append(y.cpu().numpy())
-        
+                all_preds.append(yhat)
+                all_targets.append(y)
+
         if not all_preds:
             return {}
-            
-        preds = np.concatenate(all_preds, axis=0)  # [N, H]
-        targets = np.concatenate(all_targets, axis=0)  # [N, H]
-        
+
+        preds = torch.cat(all_preds, dim=0)    # [N, H], still on GPU
+        targets = torch.cat(all_targets, dim=0)
+
         results = {}
         horizon_names = ["1d", "5d"]
-        
+
         for i, horizon in enumerate(horizon_names):
             pred_h = preds[:, i]
             target_h = targets[:, i]
-            
-            # Remove any remaining NaNs
-            valid_mask = ~(np.isnan(pred_h) | np.isnan(target_h) | np.isinf(pred_h) | np.isinf(target_h))
+
+            # Mask invalid values (NaN/inf)
+            valid_mask = ~(torch.isnan(pred_h) | torch.isnan(target_h) |
+                        torch.isinf(pred_h) | torch.isinf(target_h))
             if valid_mask.sum() == 0:
                 continue
-                
+
             pred_clean = pred_h[valid_mask]
             target_clean = target_h[valid_mask]
-            
+
             # Correlation (Pearson)
-            if len(pred_clean) > 1:
-                correlation = np.corrcoef(pred_clean, target_clean)[0, 1]
-                if np.isnan(correlation):
-                    correlation = 0.0
+            if pred_clean.numel() > 1:
+                corr_matrix = torch.corrcoef(torch.stack([pred_clean, target_clean]))
+                correlation = corr_matrix[0, 1].item()
             else:
                 correlation = 0.0
-                
+
             # Directional accuracy
-            pred_sign = np.sign(pred_clean)
-            target_sign = np.sign(target_clean)
-            dir_accuracy = accuracy_score(target_sign, pred_sign) if len(pred_sign) > 0 else 0.0
-            
+            pred_sign = torch.sign(pred_clean)
+            target_sign = torch.sign(target_clean)
+            dir_accuracy = (pred_sign == target_sign).float().mean().item()
+
             # Loss metrics
-            mse = np.mean((pred_clean - target_clean) ** 2)
-            mae = np.mean(np.abs(pred_clean - target_clean))
-            
-            # Portfolio metrics (simple equal-weighted)
-            portfolio_return = np.mean(pred_clean * target_clean)  # bet in direction of prediction
-            
+            mse = torch.mean((pred_clean - target_clean) ** 2).item()
+            mae = torch.mean(torch.abs(pred_clean - target_clean)).item()
+
+            # Portfolio metrics (equal-weighted return)
+            portfolio_return = torch.mean(pred_clean * target_clean).item()
+
             results[f"{split_name}_{horizon}_corr"] = correlation
             results[f"{split_name}_{horizon}_dir_acc"] = dir_accuracy
             results[f"{split_name}_{horizon}_mse"] = mse
             results[f"{split_name}_{horizon}_mae"] = mae
             results[f"{split_name}_{horizon}_portfolio_ret"] = portfolio_return
-            
+
         return results
-    
+
     def create_fine_tuning_model(self, base_model: TFTModel, config: Config) -> TFTModel:
         """Create model for fine-tuning with frozen layers and reduced LR"""
         # Create new model with same architecture
@@ -375,7 +376,8 @@ class WalkForwardTrainer:
     def evaluate_model(self, model: TFTModel, dm: WalkForwardDataModule, prefix: str) -> Dict:
         """Evaluate model on all available splits"""
         results = {}
-        
+        # x.shape: torch.Size([512, 256, 80]), y.shape torch.Size([512, 2])
+
         # Evaluate on train set
         if dm.ds_train is not None and len(dm.ds_train) > 0:
             train_results = self.evaluate_predictions(model, dm.train_dataloader(), "train")

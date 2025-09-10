@@ -55,15 +55,10 @@ class MarketSentimentManager:
 
         self.logger.info(f"Creating market_features with {len(all_news_df)} articles...")
 
-        # Convert naive timestamps to UTC
-        all_news_df['timestamp'] = pd.to_datetime(
-            all_news_df['timestamp'], 
-            errors='coerce', 
-            utc=True
-        )
-        # Set timestamp as index for easier slicing
+        all_news_df['timestamp'] = pd.to_datetime(all_news_df['timestamp'], errors='coerce')
+        all_news_df = all_news_df.dropna(subset=['timestamp'])  # optional, remove unparseable entries
         all_news_df = all_news_df.set_index('timestamp')
-
+        
         # Generate hourly time range based on available data extrema
         start_time = all_news_df.index.min().floor('h')
         end_time = all_news_df.index.max().ceil('h')

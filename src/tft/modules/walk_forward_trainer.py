@@ -82,7 +82,8 @@ class WalkForwardTrainer:
             mae = torch.mean(torch.abs(pred_clean - target_clean)).item()
 
             # Portfolio metrics (equal-weighted return)
-            portfolio_return = torch.mean(pred_clean * target_clean).item()
+            weights = torch.sign(pred_clean) 
+            portfolio_return = (weights * target_clean).mean().item()
 
             results[f"{split_name}_{horizon}_corr"] = correlation
             results[f"{split_name}_{horizon}_dir_acc"] = dir_accuracy

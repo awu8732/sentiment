@@ -1,7 +1,7 @@
 import sqlite3
 import pandas as pd
 from typing import List, Dict, Optional
-from datetime import datetime
+from datetime import datetime, timezone
 import logging
 
 from src.models import NewsArticle, StockData, SentimentFeatures, MarketFeatures, CrossSymbolFeatures
@@ -288,6 +288,8 @@ class DatabaseManager:
         if start_date:
             query += " AND timestamp >= ?"
             if isinstance(start_date, datetime):
+                if start_date.tzinfo is None:
+                    start_date = start_date.replace(tzinfo=timezone.utc)
                 params.append(start_date.isoformat())
             else:
                 params.append(start_date)

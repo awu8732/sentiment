@@ -39,7 +39,7 @@ class SentimentFeatureManager:
                         article_ids: Optional[List[int]] = None,
                         start_date:  Optional[datetime] = None,
                         end_date:  Optional[datetime] = None,
-                        batch_size: int = 100,
+                        batch_size: int = 1000,
                         force_reanalyze: bool = False,
                         create_features: bool = True,
                         enable_cross_symbol: bool = False,

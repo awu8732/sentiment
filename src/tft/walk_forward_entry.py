@@ -35,11 +35,13 @@ def run_walk_forward_training(config: Config) -> Dict:
 # -----------------------------
 # Additional utility functions
 # -----------------------------
-def analyze_walk_forward_results(results_path: str = "results/walk_forward_results.pkl") -> pd.DataFrame:
+def analyze_walk_forward_results(results_path: str = "results/walk_forward_results.pkl", verbose: bool = False) -> pd.DataFrame:
     """Load and analyze walk-forward results with auto-shaping"""
     with open(results_path, "rb") as f:
         results = pickle.load(f)
 
+    filename = os.path.basename(results_path)
+    timestamp_str = filename.replace("walk_forward_results", "").replace(".pkl", "")
     df = pd.DataFrame(results)
 
     # --- Auto-fix for shape (1, N) with lists/arrays in cells ---
@@ -62,7 +64,7 @@ def analyze_walk_forward_results(results_path: str = "results/walk_forward_resul
             ax = axes[0, i]
             corr_col = f"test_{horizon}_corr"
             if corr_col in df.columns:
-                df.plot(x=df.index, y=corr_col, ax=ax, marker="o")
+                df.plot(x='step', y=corr_col, ax=ax, marker="o")
                 ax.set_title(f"{horizon} Test Correlation")
                 ax.set_ylabel("Correlation")
                 ax.grid(True, alpha=0.3)
@@ -72,17 +74,23 @@ def analyze_walk_forward_results(results_path: str = "results/walk_forward_resul
             ax = axes[1, i]
             dir_col = f"test_{horizon}_dir_acc"
             if dir_col in df.columns:
-                df.plot(x=df.index, y=dir_col, ax=ax, marker="s", color="orange")
+                df.plot(x='step', y=dir_col, ax=ax, marker="s", color="orange")
                 ax.set_title(f"{horizon} Directional Accuracy")
                 ax.set_ylabel("Accuracy")
                 ax.axhline(y=0.5, color="red", linestyle="--", alpha=0.5, label="Random")
                 ax.legend()
                 ax.grid(True, alpha=0.3)
 
+        for ax in axes.flatten():
+            ax.set_xticks(df['step'])
         plt.tight_layout()
-        plt.savefig("walk_forward_analysis.png", dpi=150, bbox_inches="tight")
         plt.show()
-    
+
+        if timestamp_str is not None and len(timestamp_str) != 0:
+            plt.savefig(f"results/walk_forward_analysis{timestamp_str}.png", dpi=150, bbox_inches="tight")
+        else:
+            plt.savefig("results/walk_forward_analysis.png", dpi=150, bbox_inches="tight")
+        
     # Summary statistics
     summary_stats = {}
     for horizon in ["1d", "5d"]:
@@ -142,7 +150,8 @@ if __name__ == "__main__":
     print(f"Final model: {type(results['final_model'])}")
     print(f"Results shape: {results['results_dataframe'].shape}")
     print(f"Total steps: {len(results['all_results'])}")
+    print(f"Save path: {results['save_path']}")
     
     # Analyze results
     print("\nAnalyzing results...")
-    analyze_walk_forward_results()
+    analyze_walk_forward_results("results/walk_forward_results_20250909_154839.pkl")

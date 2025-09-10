@@ -251,7 +251,7 @@ class WalkForwardTrainer:
                     self.logger.warning(f"Insufficient data for step {step+1}, skipping")
                     continue
                 
-                # Decide: Refit or Fine-tune
+                # DECIDE: Refit or Fine-tune
                 if self.config.MODEL_CONFIGS["training"]["refit"]:
                     step_model = self._refit_model(wf_dm, step)
                     step_type = "refit"

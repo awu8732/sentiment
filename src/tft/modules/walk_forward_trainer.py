@@ -379,9 +379,9 @@ class WalkForwardTrainer:
         # x.shape: torch.Size([512, 256, 80]), y.shape torch.Size([512, 2])
 
         # Evaluate on train set
-        if dm.ds_train is not None and len(dm.ds_train) > 0:
-            train_results = self.evaluate_predictions(model, dm.train_dataloader(), "train")
-            results.update(train_results)
+        # if dm.ds_train is not None and len(dm.ds_train) > 0:
+        #     train_results = self.evaluate_predictions(model, dm.train_dataloader(), "train")
+        #     results.update(train_results)
         
         # Evaluate on validation set
         if dm.ds_val is not None and len(dm.ds_val) > 0:
@@ -410,7 +410,6 @@ class WalkForwardTrainer:
         
         # Log summary statistics
         self.print_results_summary(results_df)
-        
         return results_df
     
     def print_results_summary(self, results_df: pd.DataFrame):

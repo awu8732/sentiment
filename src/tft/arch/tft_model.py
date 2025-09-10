@@ -52,13 +52,6 @@ class TFTModel(pl.LightningModule):
             outs.append(head(ctx))
         yhat = torch.cat(outs, dim=1)  # [B, H]
         return yhat
-
-    # def training_step(self, batch, batch_idx):
-    #     x, static, y = batch  # x:[B,L,F], y:[B,H]
-    #     yhat = self(x, static)
-    #     loss = self._loss(yhat, y)
-    #     self.log("train_loss", loss, prog_bar=True)
-    #     return loss
     
     def training_step(self, batch, batch_idx):
         x, static, y = batch
@@ -112,11 +105,12 @@ class TFTModel(pl.LightningModule):
     def validate_batch_data(self, batch):
         """Add this method to your TFTDataModule class"""
         x, static, y = batch
-        
-        print("\n" + "="*30)
-        print("BATCH VALIDATION")
-        print("="*30)
-        print(f"Batch shapes: x={x.shape}, static={static.shape}, y={y.shape}")
+
+        if self.config.VERBOSE:
+            print("\n" + "="*30)
+            print("BATCH VALIDATION")
+            print("="*30)
+            print(f"Batch shapes: x={x.shape}, static={static.shape}, y={y.shape}")
         
         # Check for NaN/Inf
         x_nan = torch.isnan(x).sum().item()
@@ -125,19 +119,20 @@ class TFTModel(pl.LightningModule):
         y_nan = torch.isnan(y).sum().item()
         y_inf = torch.isinf(y).sum().item()
         
-        print(f"NaN counts: x={x_nan}, static={static_nan}, y={y_nan}")
-        print(f"Inf counts: x={x_inf}, y={y_inf}")
-        
-        if x.numel() > 0:
-            print(f"X range: [{x.min().item():.4f}, {x.max().item():.4f}]")
-        if y.numel() > 0:
-            print(f"Y range: [{y.min().item():.4f}, {y.max().item():.4f}]")
-        
-        # Check for extreme values
-        if x.numel() > 0:
-            extreme_x = (torch.abs(x) > 100).sum().item()
-            print(f"Extreme values (|x| > 100): {extreme_x}")
-        
+        if self.config.VERBOSE:
+            print(f"NaN counts: x={x_nan}, static={static_nan}, y={y_nan}")
+            print(f"Inf counts: x={x_inf}, y={y_inf}")
+            
+            if x.numel() > 0:
+                print(f"X range: [{x.min().item():.4f}, {x.max().item():.4f}]")
+            if y.numel() > 0:
+                print(f"Y range: [{y.min().item():.4f}, {y.max().item():.4f}]")
+            
+            # Check for extreme values
+            if x.numel() > 0:
+                extreme_x = (torch.abs(x) > 100).sum().item()
+                print(f"Extreme values (|x| > 100): {extreme_x}")
+            
         return x_nan == 0 and x_inf == 0 and y_nan == 0 and y_inf == 0
 
     @staticmethod

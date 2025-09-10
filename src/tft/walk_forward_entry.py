@@ -20,55 +20,65 @@ def run_walk_forward_training(config: Config) -> Dict:
     results = trainer.walk_forward_train()
     
     # Save results
-    results_df = trainer.save_results("walk_forward_results.pkl")
+    os.makedirs("results", exist_ok=True)
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    save_path = os.path.join("results", f"walk_forward_results_{timestamp}.pkl")
+    results_df = trainer.save_results(save_path)
     
     return {
         "final_model": results["model"],
         "results_dataframe": results_df,
-        "all_results": results["results"]
+        "all_results": results["results"],
+        "save_path": save_path
     }
 
 # -----------------------------
 # Additional utility functions
 # -----------------------------
-def analyze_walk_forward_results(results_path: str = "walk_forward_results.pkl") -> pd.DataFrame:
-    """Load and analyze walk-forward results"""
+def analyze_walk_forward_results(results_path: str = "results/walk_forward_results.pkl") -> pd.DataFrame:
+    """Load and analyze walk-forward results with auto-shaping"""
     with open(results_path, "rb") as f:
         results = pickle.load(f)
-    
+
     df = pd.DataFrame(results)
+
+    # --- Auto-fix for shape (1, N) with lists/arrays in cells ---
+    if len(df) == 1 and any(isinstance(df.iloc[0][c], (list, tuple, np.ndarray)) for c in df.columns):
+        df = pd.DataFrame({col: df.iloc[0][col] for col in df.columns})
+
+    import matplotlib.pyplot as plt
     
     print("Walk-Forward Analysis")
     print("=" * 50)
-    
-    # Performance metrics over time
-    import matplotlib.pyplot as plt
-    
+    print("DataFrame shape after normalization:", df.shape)
+    print("Columns:", df.columns.tolist())
+
+    # --- Plotting ---
     if len(df) > 1:
         fig, axes = plt.subplots(2, 2, figsize=(15, 10))
-        
+
         # Correlation trends
         for i, horizon in enumerate(["1d", "5d"]):
             ax = axes[0, i]
             corr_col = f"test_{horizon}_corr"
             if corr_col in df.columns:
-                df.plot(x="step", y=corr_col, ax=ax, marker="o")
+                df.plot(x=df.index, y=corr_col, ax=ax, marker="o")
                 ax.set_title(f"{horizon} Test Correlation")
                 ax.set_ylabel("Correlation")
                 ax.grid(True, alpha=0.3)
-        
+
         # Directional accuracy trends
         for i, horizon in enumerate(["1d", "5d"]):
             ax = axes[1, i]
             dir_col = f"test_{horizon}_dir_acc"
             if dir_col in df.columns:
-                df.plot(x="step", y=dir_col, ax=ax, marker="s", color="orange")
+                df.plot(x=df.index, y=dir_col, ax=ax, marker="s", color="orange")
                 ax.set_title(f"{horizon} Directional Accuracy")
                 ax.set_ylabel("Accuracy")
                 ax.axhline(y=0.5, color="red", linestyle="--", alpha=0.5, label="Random")
                 ax.legend()
                 ax.grid(True, alpha=0.3)
-        
+
         plt.tight_layout()
         plt.savefig("walk_forward_analysis.png", dpi=150, bbox_inches="tight")
         plt.show()
@@ -82,7 +92,7 @@ def analyze_walk_forward_results(results_path: str = "walk_forward_results.pkl")
                 values = df[col].dropna()
                 if len(values) > 0:
                     summary_stats[f"{horizon}_{metric}_mean"] = values.mean()
-                    summary_stats[f"{horizon}_{metric}_std"] = values.std()
+                    summary_stats[f"{horizon}_{metric}_std"] = values.std(ddof=0)
                     summary_stats[f"{horizon}_{metric}_best"] = values.max() if metric != "mse" else values.min()
     
     print("\nSummary Statistics:")

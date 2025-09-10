@@ -131,24 +131,6 @@ def compute_log_returns_0(df_px: pd.DataFrame, price_col: str = "close") -> pd.D
     )
     return df
 
-def ff_with_indicators(df: pd.DataFrame, group_cols: List[str], cols: List[str]) -> pd.DataFrame:
-    """Forward-fill within groups, adding _is_missing and _since_last cols."""
-    df = df.sort_values(group_cols + ["timestamp"]).copy()
-    for c in cols:
-        miss = df[c].isna().astype(np.float32)
-        df[f"{c}_is_missing"] = miss
-        # time since last seen in hours (approx)
-        dt = pd.to_datetime(df["timestamp"]).astype("int64") // 10**9
-        dt_diff = df.groupby(group_cols)["timestamp"].transform(
-            lambda s: pd.to_datetime(s).diff().dt.total_seconds() / 3600.0
-        )
-        dt_diff = dt_diff.fillna(0.0)
-        df[f"{c}_since_last"] = df.groupby(group_cols)[f"{c}_is_missing"].apply(
-            lambda s: s.replace({0: np.nan, 1: 0}).groupby(level=0).cumsum()
-        ).reset_index(level=0, drop=True)
-        df[c] = df.groupby(group_cols)[c].ffill()
-    return df
-
 def enhanced_ff_with_indicators(df: pd.DataFrame, group_cols: List[str], cols: List[str]) -> pd.DataFrame:
     """Enhanced forward-fill with missing indicators and time-since-last, optimized."""
     df = df.sort_values(group_cols + ["timestamp"]).copy()

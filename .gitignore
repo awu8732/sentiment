@@ -12,8 +12,9 @@ venv/
 env/
 ENV/
 
-# Py-lightning logs
+# Training
 lightning_logs/
+results/
 
 # Database files
 *.db

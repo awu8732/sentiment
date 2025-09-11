@@ -84,12 +84,13 @@ def analyze_walk_forward_results(results_path: str = "results/walk_forward_resul
         for ax in axes.flatten():
             ax.set_xticks(df['step'])
         plt.tight_layout()
-        plt.show()
 
         if timestamp_str is not None and len(timestamp_str) != 0:
             plt.savefig(f"results/walk_forward_analysis{timestamp_str}.png", dpi=150, bbox_inches="tight")
         else:
             plt.savefig("results/walk_forward_analysis.png", dpi=150, bbox_inches="tight")
+
+        plt.show()
         
     # Summary statistics
     summary_stats = {}
@@ -142,16 +143,16 @@ if __name__ == "__main__":
     cfg.DO_WALK_FORWARD = True
     
     # Run walk-forward training
-    results = run_walk_forward_training(cfg)
+    # results = run_walk_forward_training(cfg)
     
-    print("\n" + "="*60)
-    print("WALK-FORWARD TRAINING COMPLETED")
-    print("="*60)
-    print(f"Final model: {type(results['final_model'])}")
-    print(f"Results shape: {results['results_dataframe'].shape}")
-    print(f"Total steps: {len(results['all_results'])}")
-    print(f"Save path: {results['save_path']}")
+    # print("\n" + "="*60)
+    # print("WALK-FORWARD TRAINING COMPLETED")
+    # print("="*60)
+    # print(f"Final model: {type(results['final_model'])}")
+    # print(f"Results shape: {results['results_dataframe'].shape}")
+    # print(f"Total steps: {len(results['all_results'])}")
+    # print(f"Save path: {results['save_path']}")
     
     # Analyze results
     print("\nAnalyzing results...")
-    analyze_walk_forward_results("results/walk_forward_results_20250909_154839.pkl")
+    analyze_walk_forward_results("results/walk_forward_results_20250910_014621.pkl")

@@ -1,13 +1,13 @@
 # News Sentiment Trading Project
 
-A machine learning project that predicts stock price movements using news sentiment analysis and Temporal Fusion Transformers.
+This is a personal machine learning project that forecasts stock price movements and direction based off a combination of news headlines and market feature data. Pre-trained sentiment models like FinBERT are used to quantify the impact of news articles, which are then combined with hourly market data from yfinance. This allows the generation of statistical sentiment features representing the condition of a firm, sector, and market at any hour of the day. Given this was originally a 'what-if' idea that's usually lost in transition, I'm happy to have been able to actually take this idea into fruition. To say this was a learning experience is an understatement: from training a decently-large predictive model to writing my own README! Nevertheless, thanks for taking the time to give this project a look. 
 
 ## Project Overview
 
 This project combines natural language processing (NLP) with quantitative finance to:
 - Collect financial news from multiple sources (NewsAPI, Alpha Vantage, Reddit)
 - Analyze sentiment using pre-trained models (FinBERT, VADER)
-- Predict short-term stock returns using Temporal Fusion Transformers
+- Predict short-term stock returns using a transformer architecture and walk-forward training (PyLightning)
 - Simulate portfolio performance based on sentiment-driven signals
 
 ## Project Structure
@@ -17,22 +17,33 @@ news_sentiment_trading/
 ├── config/           # Configuration files
 ├── src/              # Source code
 │   ├── data/         # Data collection and management
+│   ├── managers/     # Data & sentiment function managers
+│   ├── models/       # DB types
 │   ├── sentiment/    # Sentiment analysis
-│   ├── models/       # ML models (TFT, baselines)
-│   ├── utils/        # Utilities and helpers
-│   └── visualization/ # Dashboards and plots
-├── scripts/          # Executable scripts
-├── tests/            # Unit tests
+│   ├── tft/          # ML architecture & training infrastructure
+│   └── utils/        # Utilities and helpers
+├── scripts/          # Main executable scripts
+├── tests/            # Unit tests & quick scripts
 ├── notebooks/        # Jupyter notebooks for analysis
 └── data/             # Data storage
 ```
+
+## Model Architecture
+
+## Preliminary Results
+
+## Limitations
+
+A primary roadblock was the acquistion of high-fidelity news data, since the free API's imposed both strict rate limits and truncated daily returns. Consequently, the resulting dataset and derived sentiment features were somewhat sparse and spanned only approximately two years, which likely limited the model's capacity to genuinely learn robust directional and correlational signals. As seen above, the model seems to exhibit early performance saturation, suggesting that predictive capacity was constrained more by data richness than model architecture/setup. 
+
+Looking forward, I'd potentially foresee augmenting the feature space with additional statistical and temporal indicators, such as more comprehensive metrics to differentiate pre-market, intraday, and post-market dynamics. Architectural modifications to better capture temporal dependencies (e.g. through enhanced sequence modeling or attention mechanisms) could be warranted, but likely come after improvements to data coverage and feature engineering. 
 
 ## Setup Instructions
 
 ### 1. Environment Setup
 ```bash
 # Clone the repository
-git clone <your-repo-url>
+git clone https://github.com/awu8732/sentiment.git
 cd news_sentiment_trading
 
 # Create virtual environment
@@ -103,10 +114,19 @@ python scripts/collect_data.py --symbols AAPL --incremental
 python scripts/data_summary.py
 ```
 
-### Pipeline Status
+### Sentiment Analysis
 ```bash
-# Run full pipeline (data collection + processing)
-python scripts/run_pipeline.py --symbols AAPL GOOGL --days 30
+# Create article sentiments and features (including cross-symbol) for specific symbols
+python scripts/analyze_sentiment.py --cross-symbol --symbols AAPL --since 2023-12-31
+
+# Repopulate DB with all sentiment feature data
+python scripts/analyze_sentiment.py --all --force
+```
+
+### MODEL TRAINING
+```bash
+# Execute walk-through training script (adjustable in config)
+python src/tft/walk_forward_entry.py
 ```
 
 ## Data Sources
@@ -123,27 +143,3 @@ python scripts/run_pipeline.py --symbols AAPL GOOGL --days 30
 - **Modular architecture** for easy extension
 - **Configuration management** via environment variables
 - **Data quality validation** and monitoring
-
-## Testing
-
-```bash
-# Run all tests
-pytest
-
-# Run with coverage
-pytest --cov=src
-
-# Run specific test file
-pytest tests/test_collectors.py
-```
-
-## Contributing
-
-1. Follow the existing code structure and naming conventions
-2. Add tests for new functionality
-3. Update documentation for any API changes
-4. Use type hints for better code clarity
-
-## License
-
-This project is for educational purposes. Please respect API rate limits and terms of service.

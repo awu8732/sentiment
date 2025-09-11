@@ -143,15 +143,15 @@ if __name__ == "__main__":
     cfg.DO_WALK_FORWARD = True
     
     # Run walk-forward training
-    # results = run_walk_forward_training(cfg)
+    results = run_walk_forward_training(cfg)
     
-    # print("\n" + "="*60)
-    # print("WALK-FORWARD TRAINING COMPLETED")
-    # print("="*60)
-    # print(f"Final model: {type(results['final_model'])}")
-    # print(f"Results shape: {results['results_dataframe'].shape}")
-    # print(f"Total steps: {len(results['all_results'])}")
-    # print(f"Save path: {results['save_path']}")
+    print("\n" + "="*60)
+    print("WALK-FORWARD TRAINING COMPLETED")
+    print("="*60)
+    print(f"Final model: {type(results['final_model'])}")
+    print(f"Results shape: {results['results_dataframe'].shape}")
+    print(f"Total steps: {len(results['all_results'])}")
+    print(f"Save path: {results['save_path']}")
     
     # Analyze results
     print("\nAnalyzing results...")

@@ -60,11 +60,12 @@ class Config:
             'epochs': 10,
             'batch_size': 512,
             'num_workers': 4,
-            'loss': 'mse',
-            'learning_rate': 1e-5,
-            'weight_decay': 1e-4,
+            'loss': 'huber_corr',
+            'loss_ratio': 0.7,
+            'learning_rate': 1e-6,
+            'weight_decay': 1e-5,
             'amp': True,
-            'refit': True,
+            'refit': False,
             'log_interval': 50
         }
     }

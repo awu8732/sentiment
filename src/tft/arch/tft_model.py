@@ -14,8 +14,15 @@ from .variable_selection import VariableSelection
 class TFTModel(pl.LightningModule):
     def __init__(self, input_dim: int, static_dim: int, horizons: Sequence[int], config: Config = Config()):
         super().__init__()
-        self.save_hyperparameters()
+        all_hparams = {
+            "input_dim": input_dim,
+            "static_dim": static_dim,
+            "horizons": horizons,
+            **config.MODEL_CONFIGS  # this flattens DO_WALK_FORWARD + MODEL_CONFIGS
+        }
+        self.save_hyperparameters(all_hparams)
         self.config = config
+
         D = config.MODEL_CONFIGS["architecture"]["d_model"]
         self.var_select = VariableSelection(input_dim, D)
         self.temporal_blocks = nn.ModuleList([TemporalAttention(D, 
@@ -27,6 +34,7 @@ class TFTModel(pl.LightningModule):
         # Output heads per horizon (point forecasts)
         self.heads = nn.ModuleDict({str(h): nn.Linear(D, 1) for h in horizons})
         self.loss_name = config.MODEL_CONFIGS["training"]["loss"]
+        self.loss_ratio = config.MODEL_CONFIGS["training"]["loss_ratio"]
         self.log_interval = config.MODEL_CONFIGS["training"]["log_interval"]
 
     def forward(self, x: Tensor, static: Tensor) -> Tensor:
@@ -98,9 +106,29 @@ class TFTModel(pl.LightningModule):
         return {"optimizer": opt, "lr_scheduler": sched}
 
     def _loss(self, yhat: Tensor, y: Tensor) -> Tensor:
-        if self.loss_name == "huber":
+        if self.loss_name == "mse":
+            return F.mse_loss(yhat, y)
+        elif self.loss_name == "huber":
             return F.huber_loss(yhat, y, delta=1.0)
-        return F.mse_loss(yhat, y)
+        
+        # correlation loss
+        yhat_c = yhat - yhat.mean(dim=0, keepdim=True)
+        y_c = y - y.mean(dim=0, keepdim=True)
+        num = (yhat_c * y_c).sum(dim=0)
+        den = torch.sqrt(
+            (yhat_c.pow(2).sum(dim=0) + 1e-9) * (y_c.pow(2).sum(dim=0) + 1e-9)
+        )
+        corr = num / den
+        corr_loss = 1 - corr.mean()
+
+        if self.loss_name == "corr":
+            return corr_loss
+        elif self.loss_name == "mse_corr":
+            return self.loss_ratio * corr_loss + (1 - self.loss_ratio) * F.mse_loss(yhat, y)
+        elif self.loss_name == "huber_corr":
+            return self.loss_ratio * corr_loss + (1 - self.loss_ratio) * F.huber_loss(yhat, y, delta=1.0)
+        else:
+            raise ValueError(f"Unknown loss: {self.loss_name}")
     
     def validate_batch_data(self, batch):
         """Add this method to your TFTDataModule class"""

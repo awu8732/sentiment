@@ -12,9 +12,10 @@ venv/
 env/
 ENV/
 
-# Training
+# Custom
 lightning_logs/
 results/
+tests/news_per_symbol.txt
 
 # Database files
 *.db

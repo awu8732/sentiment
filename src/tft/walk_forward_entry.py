@@ -18,11 +18,12 @@ def run_walk_forward_training(config: Config) -> Dict:
     """Main entry point for walk-forward training"""
     trainer = WalkForwardTrainer(config)
     results = trainer.walk_forward_train()
+    version = results["version"]
     
     # Save results
     os.makedirs("results", exist_ok=True)
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    save_path = os.path.join("results", f"walk_forward_results_{timestamp}.pkl")
+    timestamp = datetime.now().strftime("%Y%m%d")
+    save_path = os.path.join("results", f"walk_forward_results_{version}_{timestamp}.pkl")
     results_df = trainer.save_results(save_path)
     
     return {
@@ -95,7 +96,7 @@ def analyze_walk_forward_results(results_path: str = "results/walk_forward_resul
     # Summary statistics
     summary_stats = {}
     for horizon in ["1d", "5d"]:
-        for metric in ["corr", "dir_acc", "mse", "portfolio_ret"]:
+        for metric in ["corr", "dir_acc", "mse", "portfolio_ret", "simple_ret"]:
             col = f"test_{horizon}_{metric}"
             if col in df.columns:
                 values = df[col].dropna()
@@ -155,4 +156,4 @@ if __name__ == "__main__":
     
     # Analyze results
     print("\nAnalyzing results...")
-    analyze_walk_forward_results("results/walk_forward_results_20250910_014621.pkl")
+    analyze_walk_forward_results(results['save_path'])

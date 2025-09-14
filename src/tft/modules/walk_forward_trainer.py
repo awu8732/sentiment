@@ -85,15 +85,19 @@ class WalkForwardTrainer:
             weights = torch.sign(pred_clean) 
             portfolio_return = (weights * target_clean).mean().item()
 
+            simple_ret = np.exp(portfolio_return) - 1
+
             results[f"{split_name}_{horizon}_corr"] = correlation
             results[f"{split_name}_{horizon}_dir_acc"] = dir_accuracy
             results[f"{split_name}_{horizon}_mse"] = mse
             results[f"{split_name}_{horizon}_mae"] = mae
             results[f"{split_name}_{horizon}_portfolio_ret"] = portfolio_return
+            results[f"{split_name}_{horizon}_simple_ret"] = simple_ret
 
         return results
 
-    def create_fine_tuning_model(self, base_model: TFTModel, config: Config) -> TFTModel:
+    def create_fine_tuning_model(self, base_model: TFTModel, config: Config, 
+                                 lr_scale: float = 0.1, n_unfreeze_blocks: int = 2) -> TFTModel:
         """Create model for fine-tuning with frozen layers and reduced LR"""
         # Create new model with same architecture
         new_model = TFTModel(
@@ -106,15 +110,14 @@ class WalkForwardTrainer:
         # Load state dict from base model
         new_model.load_state_dict(base_model.state_dict())
         
-        # Freeze earlier layers (keep variable selection and first few temporal blocks frozen)
-        # Only fine-tune the last temporal block and output heads
+        # # Freeze variable selection layers
         for param in new_model.var_select.parameters():
             param.requires_grad = False
             
-        # Freeze all but last temporal block
+        # Freeze all but last n_unfreeze_blocks
         n_blocks = len(new_model.temporal_blocks)
         for i, block in enumerate(new_model.temporal_blocks):
-            if i < n_blocks - 1:  # Freeze all but the last block
+            if i < n_blocks - n_unfreeze_blocks:
                 for param in block.parameters():
                     param.requires_grad = False
         
@@ -124,7 +127,6 @@ class WalkForwardTrainer:
         
         self.logger.info(f"Fine-tuning mode: {trainable_params}/{total_params} parameters trainable "
                         f"({100*trainable_params/total_params:.1f}%)")
-        
         return new_model
     
     def get_fine_tune_config(self, base_config: Config) -> Config:
@@ -287,12 +289,17 @@ class WalkForwardTrainer:
                 # Continue with next step rather than failing completely
                 continue
             
-        return {"model": current_model, "results": self.results}
+        return {"model": current_model, "results": self.results, "version": trainer.logger.version}
     
     def _refit_model(self, dm: WalkForwardDataModule, step: int) -> TFTModel:
         """Refit model from scratch"""
         self.logger.info(f"Refitting model from scratch for step {step+1}")
-        
+        # Log dataset sizes
+        train_samples = len(dm.train_dataloader().dataset)
+        val_samples = len(dm.val_dataloader().dataset)
+        test_samples = len(dm.test_dataloader().dataset)
+        self.logger.info(f"Train samples: {train_samples}, Val samples: {val_samples}, Test samples: {test_samples}")
+            
         model = TFTModel(
             input_dim=dm.input_dim,
             static_dim=dm.static_dim,
@@ -303,14 +310,21 @@ class WalkForwardTrainer:
         callbacks = [
             ModelCheckpoint(monitor="val_loss", save_top_k=1, mode="min",
                           filename=f"refit-step-{step+1}-{{epoch:02d}}-{{val_loss:.4f}}"),
-            EarlyStopping(monitor="val_loss", patience=5, mode="min"),
+            EarlyStopping(monitor="val_loss", patience=10, mode="min"),
         ]
-        
+
+        # Adjust learning rate if dataset is small
+        if train_samples < 5000:
+            base_lr = self.config.MODEL_CONFIGS["training"]["lr"]
+            scaled_lr = base_lr * 0.25
+            self.config.MODEL_CONFIGS["training"]["lr"] = scaled_lr
+            self.logger.info(f"Training dataset small, reducing LR: {base_lr} -> {scaled_lr}")
+            
         trainer = pl.Trainer(
             max_epochs=self.config.MODEL_CONFIGS["training"]["epochs"],
             accelerator="gpu" if torch.cuda.is_available() else "cpu",
             devices=1,
-            precision=16 if self.config.MODEL_CONFIGS['training']["amp"] else 32,
+            precision=32,   #16 if self.config.MODEL_CONFIGS['training']["amp"] else 32
             callbacks=callbacks,
             log_every_n_steps=self.config.MODEL_CONFIGS["training"]["log_interval"],
             enable_progress_bar=True,
@@ -332,7 +346,7 @@ class WalkForwardTrainer:
         callbacks = [
             ModelCheckpoint(monitor="val_loss", save_top_k=1, mode="min",
                           filename=f"finetune-step-{step+1}-{{epoch:02d}}-{{val_loss:.4f}}"),
-            EarlyStopping(monitor="val_loss", patience=3, mode="min"),
+            EarlyStopping(monitor="val_loss", patience=7, mode="min"),
         ]
         
         trainer = pl.Trainer(
@@ -422,7 +436,7 @@ class WalkForwardTrainer:
         # Overall statistics
         for horizon in ["1d", "5d"]:
             self.logger.info(f"\n{horizon.upper()} HORIZON RESULTS:")
-            for metric in ["corr", "dir_acc", "mse", "portfolio_ret"]:
+            for metric in ["corr", "dir_acc", "mse", "portfolio_ret", "simple_ret"]:
                 col = f"test_{horizon}_{metric}"
                 if col in results_df.columns:
                     values = results_df[col].dropna()

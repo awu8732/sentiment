@@ -1,5 +1,6 @@
 import os
 import sys
+import math
 import numpy as np
 import pandas as pd
 from typing import Dict, List, Optional, Tuple
@@ -151,25 +152,44 @@ class WalkForwardTrainer:
         initial_dm.setup()
         initial_dm.prepare_data()
         
-        # Get all unique timestamps for walk-forward windows
+        # Get split configuration
+        split_config = self.config.MODEL_CONFIGS['data']['split']
+        train_frac = split_config['train']
+        val_frac = split_config['val']
+        test_frac = split_config['test']
+        min_timestamps = split_config['min_timestamps']
+
+        # Get all unique timestamps
         all_times = pd.to_datetime(initial_dm.df_processed["timestamp"]).sort_values().unique()
         n_times = len(all_times)
-        
-        if n_times < 100:  # Safety check
+
+        # Safety checks
+        if n_times < min_timestamps:
             raise ValueError(f"Insufficient data: only {n_times} timestamps available")
-        
-        # Initial 70/15/15 split
-        initial_train_end = all_times[int(0.70 * n_times)]
-        initial_val_end = all_times[int(0.85 * n_times)]
+        if not math.isclose(train_frac + val_frac + test_frac, 1.0, rel_tol=1e-6):
+            raise ValueError(
+                f"Split config does not sum to 1: train={train_frac}, val={val_frac}, test={test_frac}"
+            )
+
+        # Compute split indices
+        train_end_idx = int(train_frac * n_times)
+        val_end_idx = int((train_frac + val_frac) * n_times)
+
+        # Determine split timestamps
+        initial_train_end = all_times[train_end_idx]
+        initial_val_end = all_times[val_end_idx]
         initial_test_end = all_times[-1]
-        
-        self.logger.info(f"Initial split: Train until {initial_train_end.date()}, "
-                        f"Val until {initial_val_end.date()}, Test until {initial_test_end.date()}")
-        
+        # Logging
+        self.logger.info(
+            f"Initial split: Train until {initial_train_end.date()}, "
+            f"Val until {initial_val_end.date()}, Test until {initial_test_end.date()}"
+        )
         # ========================
         # Initial Model Training
         # ========================
-        self.logger.info("Training initial model on 70/15/15 split")
+        self.logger.info(
+            f"Training initial model on {int(train_frac * 100)}/{int(val_frac * 100)}/{int(test_frac * 100)} split"
+        )
         
         # Setup initial data module
         initial_dm.setup_splits(initial_train_end, initial_val_end, initial_test_end)

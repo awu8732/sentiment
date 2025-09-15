@@ -1,3 +1,4 @@
+import math
 import numpy as np
 import pandas as pd
 import pytorch_lightning as pl
@@ -83,16 +84,45 @@ class TFTDataModule(pl.LightningDataModule):
         # Map horizons to target columns
         target_map = {1: "logret_1d", 5: "logret_5d"}
 
+        # Get split configuration
+        split_config = self.cfg.MODEL_CONFIGS['data']['split']
+        train_frac = split_config['train']
+        val_frac = split_config['val']
+        test_frac = split_config['test']
+        min_timestamps = split_config['min_timestamps']
+
         # Build rolling windows (L) indices for train/val/test based on 70/15/15 by time
         all_times = df["timestamp"].sort_values().unique()
         n = len(all_times)
-        t1 = all_times[int(0.70 * n)]
-        t2 = all_times[int(0.85 * n)]
-        self.t_split = {"train_end": t1, "val_end": t2, "test_end": all_times[-1]}
 
+        # Safety check
+        if n < min_timestamps:
+            raise ValueError(f"Insufficient data: only {n} timestamps available")
+        
+        if not math.isclose(train_frac + val_frac + test_frac, 1.0, rel_tol=1e-6):
+            raise ValueError(
+                f"Split config does not sum to 1: train={train_frac}, val={val_frac}, test={test_frac}"
+            )
+        
+        # Compute split indices using config fractions
+        train_end_idx = int(train_frac * n)
+        val_end_idx = int((train_frac + val_frac) * n)
+
+        # Determine timestamp boundaries
+        t1 = all_times[train_end_idx]
+        t2 = all_times[val_end_idx]
+        t3 = all_times[-1]
+
+        self.t_split = {"train_end": t1, "val_end": t2, "test_end": t3}
+
+        # Split the dataframe
         df_train = df[df["timestamp"] <= t1].copy()
         df_val = df[(df["timestamp"] > t1) & (df["timestamp"] <= t2)].copy()
         df_test = df[df["timestamp"] > t2].copy()
+
+        self.logger.info(
+            f"Data split: Train until {t1.date()}, Val until {t2.date()}, Test until {t3.date()}"
+        )
 
         self.ds_train = TFTDataset(
             df_seq=df_train,

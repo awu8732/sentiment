@@ -47,6 +47,12 @@ class Config:
             'max_encoder_length': 60,
             'max_prediction_length': 5,
             'lookback': 256,
+            'split': {
+                'train': 0.6,
+                'val': 0.2,
+                'test': 0.2,
+                'min_timestamps': 100
+            }
         },
         'architecture': {
             'hidden_size': 64,

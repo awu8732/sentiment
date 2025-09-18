@@ -37,6 +37,10 @@ class TFTModel(pl.LightningModule):
         self.loss_ratio = config.MODEL_CONFIGS["training"]["loss_ratio"]
         self.log_interval = config.MODEL_CONFIGS["training"]["log_interval"]
 
+        self.alpha = 0.2
+        self.beta = 0.5
+        self.gamma = 0.3
+
     def forward(self, x: Tensor, static: Tensor) -> Tensor:
         # x: [B, L, F]; static: [B, S]
         z = self.var_select(x)  # [B, L, D]
@@ -127,6 +131,54 @@ class TFTModel(pl.LightningModule):
             return self.loss_ratio * corr_loss + (1 - self.loss_ratio) * F.mse_loss(yhat, y)
         elif self.loss_name == "huber_corr":
             return self.loss_ratio * corr_loss + (1 - self.loss_ratio) * F.huber_loss(yhat, y, delta=1.0)
+        elif self.loss_name == "portfolio_mix":
+            # 1. Horizon-specific losses (separate 1d and 5d)
+            # Assuming yhat and y have shape [batch_size, 2] where [:, 0] is 1d, [:, 1] is 5d
+            yhat_1d, yhat_5d = yhat[:, 0], yhat[:, 1]
+            y_1d, y_5d = y[:, 0], y[:, 1]
+            
+            # MSE loss for each horizon
+            horizon_1d_loss = F.mse_loss(yhat_1d, y_1d)
+            horizon_5d_loss = F.mse_loss(yhat_5d, y_5d)
+            
+            # Weighted combination of horizon losses (can adjust weights as needed)
+            horizon_loss = 0.5 * horizon_1d_loss + 0.5 * horizon_5d_loss
+            
+            # 2. Directional accuracy loss (for both horizons)
+            # Convert returns to directional targets (1 for positive, 0 for negative)
+            target_1d_up = (y_1d > 0).float()
+            target_5d_up = (y_5d > 0).float()
+            
+            # Use predictions as logits for binary classification
+            # Apply sigmoid to get probabilities, then compute BCE
+            dir_loss_1d = F.binary_cross_entropy_with_logits(yhat_1d, target_1d_up)
+            dir_loss_5d = F.binary_cross_entropy_with_logits(yhat_5d, target_5d_up)
+            
+            # Combined directional loss
+            dir_loss = 0.5 * dir_loss_1d + 0.5 * dir_loss_5d
+            
+            # 3. Alternative: Use sign-based directional loss (more direct)
+            # This penalizes when prediction and actual have opposite signs
+            sign_penalty_1d = torch.mean((torch.sign(yhat_1d) != torch.sign(y_1d)).float())
+            sign_penalty_5d = torch.mean((torch.sign(yhat_5d) != torch.sign(y_5d)).float())
+            sign_penalty = 0.5 * sign_penalty_1d + 0.5 * sign_penalty_5d
+            
+            # Choose between BCE directional loss or sign penalty
+            # Using sign penalty as it's more interpretable for return prediction
+            final_dir_loss = sign_penalty
+            
+            # Debug logging (optional, can be removed in production)
+            if hasattr(self, 'global_step') and self.global_step % 100 == 0:
+                print(f"Loss components - Corr: {corr_loss:.4f}, Horizon: {horizon_loss:.4f}, Dir: {final_dir_loss:.4f}")
+
+            # Final weighted combination
+            total_loss = (
+                self.alpha * corr_loss +
+                self.beta * horizon_loss +
+                self.gamma * final_dir_loss
+            )
+            
+            return total_loss
         else:
             raise ValueError(f"Unknown loss: {self.loss_name}")
     
@@ -172,4 +224,35 @@ class TFTModel(pl.LightningModule):
         den = torch.sqrt((yhat_c.pow(2).sum(dim=0) + 1e-9) * (y_c.pow(2).sum(dim=0) + 1e-9))
         r = num / den
         return r.mean()
+    
+    def _compute_directional_accuracy(self, yhat: Tensor, y: Tensor) -> dict:
+        """Compute directional accuracy metrics for monitoring"""
+        with torch.no_grad():
+            yhat_1d, yhat_5d = yhat[:, 0], yhat[:, 1]
+            y_1d, y_5d = y[:, 0], y[:, 1]
+            
+            # Directional accuracy (percentage of correct direction predictions)
+            correct_1d = (torch.sign(yhat_1d) == torch.sign(y_1d)).float().mean()
+            correct_5d = (torch.sign(yhat_5d) == torch.sign(y_5d)).float().mean()
+            
+            # Only consider cases where actual return is non-zero
+            nonzero_mask_1d = (y_1d != 0)
+            nonzero_mask_5d = (y_5d != 0)
+            
+            if nonzero_mask_1d.sum() > 0:
+                correct_1d_nonzero = (torch.sign(yhat_1d[nonzero_mask_1d]) == torch.sign(y_1d[nonzero_mask_1d])).float().mean()
+            else:
+                correct_1d_nonzero = torch.tensor(0.5)
+                
+            if nonzero_mask_5d.sum() > 0:
+                correct_5d_nonzero = (torch.sign(yhat_5d[nonzero_mask_5d]) == torch.sign(y_5d[nonzero_mask_5d])).float().mean()
+            else:
+                correct_5d_nonzero = torch.tensor(0.5)
+            
+            return {
+                "dir_acc_1d": correct_1d,
+                "dir_acc_5d": correct_5d,
+                "dir_acc_1d_nonzero": correct_1d_nonzero,
+                "dir_acc_5d_nonzero": correct_5d_nonzero
+            }
     

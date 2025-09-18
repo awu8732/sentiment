@@ -66,7 +66,7 @@ class Config:
             'epochs': 12,
             'batch_size': 512,
             'num_workers': 4,
-            'loss': 'huber_corr',
+            'loss': 'portfolio_mix',
             'loss_ratio': 0.1,
             'learning_rate': 1e-5,
             'weight_decay': 1e-5,

@@ -39,11 +39,11 @@ SYMBOLS = {
     ]
 }        
 
-symbol = 'GOOG'
+symbol = 'BAC'
 start_date = datetime.now().replace(month=1, day=1, year=2022)
 #end_date = datetime(year=2025, 
 # month=7, day=24)
-end_date_string = "20240220T1827"
+end_date_string = "20231228T0630"
 end_date = datetime.strptime(end_date_string, "%Y%m%dT%H%M") + timedelta(minutes=1)
 
 symbol_data = news_collector.collect_interval_data(symbol, start_date, end_date)

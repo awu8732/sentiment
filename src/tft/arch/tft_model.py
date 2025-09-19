@@ -144,19 +144,6 @@ class TFTModel(pl.LightningModule):
             # Weighted combination of horizon losses (can adjust weights as needed)
             horizon_loss = 0.5 * horizon_1d_loss + 0.5 * horizon_5d_loss
             
-            # 2. Directional accuracy loss (for both horizons)
-            # Convert returns to directional targets (1 for positive, 0 for negative)
-            target_1d_up = (y_1d > 0).float()
-            target_5d_up = (y_5d > 0).float()
-            
-            # Use predictions as logits for binary classification
-            # Apply sigmoid to get probabilities, then compute BCE
-            dir_loss_1d = F.binary_cross_entropy_with_logits(yhat_1d, target_1d_up)
-            dir_loss_5d = F.binary_cross_entropy_with_logits(yhat_5d, target_5d_up)
-            
-            # Combined directional loss
-            dir_loss = 0.5 * dir_loss_1d + 0.5 * dir_loss_5d
-            
             # 3. Alternative: Use sign-based directional loss (more direct)
             # This penalizes when prediction and actual have opposite signs
             sign_penalty_1d = torch.mean((torch.sign(yhat_1d) != torch.sign(y_1d)).float())

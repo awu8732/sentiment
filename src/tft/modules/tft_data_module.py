@@ -9,7 +9,7 @@ from config.config import Config
 from src.utils.logger import setup_logging
 from src.data.database import DatabaseManager
 from src.tft.data_loaders.tft_dataset import TFTDataset
-from src.tft.helpers.utility import build_feature_frames, build_indices, compute_log_returns, rolling_zscore_2, enhanced_ff_with_indicators
+from src.tft.helpers.utility import build_feature_frames, build_indices, compute_log_returns, purge_overlapping_labels, rolling_zscore_2, enhanced_ff_with_indicators
 
 class TFTDataModule(pl.LightningDataModule):
     def __init__(self, config: Config):
@@ -39,7 +39,7 @@ class TFTDataModule(pl.LightningDataModule):
         # Compute targets from stock_prices
         sp = compute_log_returns(sp)
         # Merge engineered features (left-join on timestamp & symbol where applicable)
-        df = sp[["timestamp", "symbol", "close", "logret_1d", "logret_5d"]].copy()
+        df = sp[["timestamp", "symbol", "close", "logret_1d", "logret_5d", "label_end"]].copy()
         df = df.merge(sf, on=["timestamp", "symbol"], how="left")
         df = df.merge(cf, on=["timestamp", "symbol"], how="left")
         df = df.merge(mf, on=["timestamp"], how="left")
@@ -58,7 +58,7 @@ class TFTDataModule(pl.LightningDataModule):
 
         # Build missingness & time-since-last-seen on engineered numeric columns
         engineered_cols = [c for c in df.columns if c not in (
-            ["timestamp", "symbol", "logret_1d", "logret_5d", "sector", "sector_cat"])]
+            ["timestamp", "symbol", "logret_1d", "logret_5d", "label_end", "sector", "sector_cat"])]
         numeric_engineered = [c for c in engineered_cols if pd.api.types.is_numeric_dtype(df[c])]
         
         # Forward-fill by symbol
@@ -115,10 +115,11 @@ class TFTDataModule(pl.LightningDataModule):
 
         self.t_split = {"train_end": t1, "val_end": t2, "test_end": t3}
 
-        # Split the dataframe
-        df_train = df[df["timestamp"] <= t1].copy()
-        df_val = df[(df["timestamp"] > t1) & (df["timestamp"] <= t2)].copy()
-        df_test = df[df["timestamp"] > t2].copy()
+        # Split the dataframe. Each frame keeps its earlier history so windows have a full lookback;
+        # build_indices picks only the windows that END inside the split.
+        df_train = purge_overlapping_labels(df, t1).copy()
+        df_val = purge_overlapping_labels(df, t2).copy()
+        df_test = df.copy()
 
         self.logger.info(
             f"Data split: Train until {t1.date()}, Val until {t2.date()}, Test until {t3.date()}"
@@ -140,7 +141,7 @@ class TFTDataModule(pl.LightningDataModule):
             feature_cols=feature_cols,
             static_cols=static_cols,
             target_map=target_map,
-            index_map={i: i for i in build_indices(df_val, t2, self.cfg.MODEL_CONFIGS["data"]["lookback"])}
+            index_map={i: i for i in build_indices(df_val, t2, self.cfg.MODEL_CONFIGS["data"]["lookback"], start_time=t1)}
         )
         self.ds_test = TFTDataset(
             df_seq=df_test,
@@ -149,7 +150,7 @@ class TFTDataModule(pl.LightningDataModule):
             feature_cols=feature_cols,
             static_cols=static_cols,
             target_map=target_map,
-            index_map={i: i for i in build_indices(df_test, all_times[-1], self.cfg.MODEL_CONFIGS["data"]["lookback"])}
+            index_map={i: i for i in build_indices(df_test, t3, self.cfg.MODEL_CONFIGS["data"]["lookback"], start_time=t2)}
         )
 
         self.feature_cols = feature_cols

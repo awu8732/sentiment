@@ -257,11 +257,12 @@ class WalkForwardTrainer:
             self.logger.info(f"{'='*60}")
             
             try:
-                # Create new data module for this window
+                # Create new data module for this window. Load past wf_test_end so the last test
+                # rows can get their forward returns; setup_splits keeps the splits apart.
                 wf_dm = WalkForwardDataModule(
                     self.config,
                     custom_start=self.config.MODEL_CONFIGS['data']['start_date'],
-                    custom_end=wf_test_end.strftime('%Y-%m-%d')
+                    custom_end=self.config.MODEL_CONFIGS['data']['end_date']
                 )
                 wf_dm.setup()
                 wf_dm.prepare_data()

@@ -8,7 +8,7 @@ from config.config import Config
 from src.utils.logger import setup_logging
 from src.tft.modules.tft_data_module import TFTDataModule
 from src.tft.data_loaders.tft_dataset import TFTDataset
-from tft.helpers.utility import build_feature_frames, build_indices, compute_log_returns, rolling_zscore_2, enhanced_ff_with_indicators
+from tft.helpers.utility import build_feature_frames, build_indices, compute_log_returns, purge_overlapping_labels, rolling_zscore_2, enhanced_ff_with_indicators
 from src.data.database import DatabaseManager
 
 
@@ -44,7 +44,7 @@ class WalkForwardDataModule(TFTDataModule):
         sp = compute_log_returns(sp)
         
         # Merge engineered features
-        df = sp[["timestamp", "symbol", "close", "logret_1d", "logret_5d"]].copy()
+        df = sp[["timestamp", "symbol", "close", "logret_1d", "logret_5d", "label_end"]].copy()
         df = df.merge(sf, on=["timestamp", "symbol"], how="left")
         df = df.merge(cf, on=["timestamp", "symbol"], how="left")
         df = df.merge(mf, on=["timestamp"], how="left")
@@ -64,7 +64,7 @@ class WalkForwardDataModule(TFTDataModule):
 
         # Build missingness & time-since-last-seen
         engineered_cols = [c for c in df.columns if c not in (
-            ["timestamp", "symbol", "logret_1d", "logret_5d", "sector", "sector_cat", "market_sentiment_regime", "market_regime_cat"])]
+            ["timestamp", "symbol", "logret_1d", "logret_5d", "label_end", "sector", "sector_cat", "market_sentiment_regime", "market_regime_cat"])]
         numeric_engineered = [c for c in engineered_cols if pd.api.types.is_numeric_dtype(df[c])]
         
         # Forward-fill by symbol
@@ -97,19 +97,18 @@ class WalkForwardDataModule(TFTDataModule):
         """Setup train/val/test splits with custom time boundaries"""
         df = self.df_processed
         
-        # Time-based splits
-        df_train = df[df["timestamp"] <= train_end].copy()
-        df_val = df[(df["timestamp"] > train_end) & (df["timestamp"] <= val_end)].copy()
-        df_test = df[(df["timestamp"] > val_end) & (df["timestamp"] <= test_end)].copy()
-        
-        self.logger.info(f"Split sizes: Train={len(df_train)}, Val={len(df_val)}, Test={len(df_test)}")
+        # Time-based splits. Each frame keeps its earlier history so windows have a full lookback;
+        # build_indices picks only the windows that END inside the split.
+        df_train = purge_overlapping_labels(df, train_end).copy()
+        df_val = purge_overlapping_labels(df, val_end).copy()
+        df_test = df[df["timestamp"] <= test_end].copy()
         
         # Build datasets
         lookback = self.cfg.MODEL_CONFIGS["data"]["lookback"]
         
         train_indices = build_indices(df_train, train_end, lookback) if len(df_train) > 0 else []
-        val_indices = build_indices(df_val, val_end, lookback) if len(df_val) > 0 else []
-        test_indices = build_indices(df_test, test_end, lookback) if len(df_test) > 0 else []
+        val_indices = build_indices(df_val, val_end, lookback, start_time=train_end) if len(df_val) > 0 else []
+        test_indices = build_indices(df_test, test_end, lookback, start_time=val_end) if len(df_test) > 0 else []
         
         self.ds_train = TFTDataset(
             df_seq=df_train,

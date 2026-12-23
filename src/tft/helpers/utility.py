@@ -45,91 +45,66 @@ def build_feature_frames(db: DatabaseManager,
 
     return sp, sf, mf, cf
 
-def build_indices(frame: pd.DataFrame, end_time: pd.Timestamp, lookback: int) -> List[int]:
-            frame = frame.sort_values(["symbol", "timestamp"]).reset_index(drop=True)
-            starts: List[int] = []
-            L = lookback
-            for sym, grp in frame.groupby("symbol"):
-                idxs = grp.index.values
-                # only consider indices where end index < end_time
-                valid = grp[grp["timestamp"] <= end_time].index.values
-                valid = valid[valid - idxs.min() + 1 >= L]  # ensure we have L lookback
-                # store window starts
-                for i in valid:
-                    starts.append(i - L + 1)
-            return starts
+def build_indices(frame: pd.DataFrame, end_time: pd.Timestamp, lookback: int,
+                  start_time: Optional[pd.Timestamp] = None) -> List[int]:
+    """Start positions of every lookback window whose LAST row falls in (start_time, end_time].
 
-def compute_log_returns(df_px: pd.DataFrame, price_col: str = "close") -> pd.DataFrame:
-    """Compute per-symbol log returns from stock_prices without using merge_asof."""
+    Only the last row (the one being predicted) has to be inside the split. Its lookback may
+    reach into earlier history, which is already known at prediction time.
+    Positions refer to `frame` sorted by symbol and timestamp.
+    """
+    frame = frame.sort_values(["symbol", "timestamp"]).reset_index(drop=True)
+    starts: List[int] = []
+    for _, grp in frame.groupby("symbol"):
+        in_split = grp["timestamp"] <= end_time
+        if start_time is not None:
+            in_split &= grp["timestamp"] > start_time
+        valid = grp.index.values[in_split.values]
+        valid = valid[valid - grp.index.values.min() + 1 >= lookback]  # ensure we have full lookback
+        starts.extend(int(i) - lookback + 1 for i in valid)
+    return starts
+
+def purge_overlapping_labels(frame: pd.DataFrame, end_time: pd.Timestamp) -> pd.DataFrame:
+    """Drop rows whose target is only known after `end_time`.
+
+    A 5-day label near the end of a split uses prices from the next split, so those rows
+    must not be trained or validated on.
+    """
+    return frame[frame["label_end"] <= end_time]
+
+def compute_log_returns(df_px: pd.DataFrame, price_col: str = "close",
+                        horizons: Sequence[int] = (1, 5)) -> pd.DataFrame:
+    """Add forward log returns (the prediction TARGETS) to hourly stock prices.
+
+    The anchor for every row on day D is D's last close, and the h-day target is
+        log(close of trading day D+h) - log(close of trading day D).
+    The anchor is at or after every row on day D, so no part of the return has already
+    happened when the prediction is made. Anchoring on the previous close instead would
+    give the intraday rows a target that is partly in the past.
+
+    Rows without enough future data get NaN, so callers can drop them.
+    `label_end` is when the longest target is known; use it to separate the splits.
+    """
     df = df_px.copy()
-    
-    # Ensure timestamp is datetime
     df["timestamp"] = pd.to_datetime(df["timestamp"])
-    df["log_price"] = np.log(df[price_col].clip(lower=1e-9))
-    df["logret_1"] = df.groupby("symbol")["log_price"].diff(1)
-    
-    # Extract daily date
+    df = df.sort_values(["symbol", "timestamp"]).reset_index(drop=True)
     df["date"] = df["timestamp"].dt.date
-    
-    # Compute daily close per symbol
-    close_daily = (
-        df.groupby(["symbol", "date"], as_index=False)
-          .tail(1)
-          .rename(columns={"log_price": "log_price_close"})
-    )
-    
-    # Compute daily and 5-day returns
-    close_daily["logret_1d"] = close_daily.groupby("symbol")["log_price_close"].diff(1)
-    close_daily["logret_5d"] = close_daily.groupby("symbol")["log_price_close"].diff(5)
-    
-    # Map back to all timestamps using forward fill
-    result_list = []
-    for sym, group in df.groupby("symbol"):
-        daily = close_daily[close_daily["symbol"] == sym].set_index("timestamp")
-        group = group.set_index("timestamp")
-        # Reindex the daily returns to the original timestamps using ffill
-        group["log_price_close"] = daily["log_price_close"].reindex(group.index, method="ffill")
-        group["logret_1d"] = daily["logret_1d"].reindex(group.index, method="ffill")
-        group["logret_5d"] = daily["logret_5d"].reindex(group.index, method="ffill")
-        result_list.append(group.reset_index())
-    
-    df_final = pd.concat(result_list, ignore_index=True)
-    return df_final
 
-def compute_log_returns_0(df_px: pd.DataFrame, price_col: str = "close") -> pd.DataFrame:
-    """Compute per-symbol log returns from stock_prices (for TARGETS only)."""
-    df = df_px.sort_values(["symbol", "timestamp"]).copy()
-    df["log_price"] = df.groupby("symbol")[price_col].transform(lambda s: np.log(s.clip(lower=1e-9)))
-    df["logret_1"] = df.groupby("symbol")["log_price"].diff(1)
-    # Daily (close-to-close) & 5d: we'll roll at daily close markers (approx via date).
-    df["date"] = pd.to_datetime(df["timestamp"]).dt.date
-    # Compute daily close per symbol
-    close_daily = (df
-        .groupby(["symbol", "date"], as_index=False)
-        .tail(1)
-        .loc[:, ["symbol", "timestamp", "date", "log_price"]]
-        .rename(columns={"log_price": "log_price_close"}))
-    close_daily["logret_1d"] = close_daily.groupby("symbol")["log_price_close"].diff(1)
-    close_daily["logret_5d"] = close_daily.groupby("symbol")["log_price_close"].diff(5)
-    # Map back to hourly rows by forward-fill from last close
-    close_daily = close_daily.sort_values(["symbol", "timestamp"]).copy()
-    close_daily[["logret_1d", "logret_5d"]] = close_daily.groupby("symbol")[
-        ["logret_1d", "logret_5d"
-    ]].transform(lambda s: s.shift(-1))  # next-period returns
+    # Last bar of each trading day, per symbol
+    daily = df.groupby(["symbol", "date"], as_index=False).tail(1)[["symbol", "date", "timestamp", price_col]].copy()
+    daily["log_price_close"] = np.log(daily[price_col].clip(lower=1e-9))
+    by_symbol = daily.groupby("symbol")
 
-    df["timestamp"] = pd.to_datetime(df["timestamp"], utc=True).dt.tz_convert(None)
-    close_daily["timestamp"] = pd.to_datetime(close_daily["timestamp"], utc=True).dt.tz_convert(None)
+    target_cols = []
+    for h in horizons:
+        # shift(-h) looks h trading days AHEAD
+        daily[f"logret_{h}d"] = by_symbol["log_price_close"].shift(-h) - daily["log_price_close"]
+        target_cols.append(f"logret_{h}d")
+    daily["label_end"] = by_symbol["timestamp"].shift(-max(horizons))
 
-    # as-of merge
-    df = pd.merge_asof(
-        df.sort_values(["symbol", "timestamp"]),
-        close_daily.sort_values(["symbol", "timestamp"]),
-        by="symbol",
-        on="timestamp",
-        direction="backward",
-        tolerance=pd.Timedelta("7D")
-    )
-    return df
+    # Every row on day D shares day D's targets
+    return df.merge(daily[["symbol", "date", "log_price_close", "label_end"] + target_cols],
+                    on=["symbol", "date"], how="left", validate="many_to_one")
 
 def enhanced_ff_with_indicators(df: pd.DataFrame, group_cols: List[str], cols: List[str]) -> pd.DataFrame:
     """Enhanced forward-fill with missing indicators and time-since-last, optimized."""
@@ -146,11 +121,8 @@ def enhanced_ff_with_indicators(df: pd.DataFrame, group_cols: List[str], cols: L
         # Forward-fill within groups
         df[c] = df.groupby(group_cols)[c].ffill()
 
-        # Fill remaining NaNs with median (or 0 if all missing)
-        fill_value = df[c].median(skipna=True)
-        if np.isnan(fill_value):
-            fill_value = 0.0
-        df[c] = df[c].fillna(fill_value)
+        # Values before the first observation stay NaN and become 0 (neutral) after z-scoring.
+        # Filling them with the column median would use data from the future.
 
         # --- Time-since-last seen (vectorized) ---
         # Last timestamp when value was observed

@@ -71,7 +71,7 @@ def walk_forward_train(config: Config):
 
     # Monthly walk-forward (refit by default)
     if getattr(config, "DO_WALK_FORWARD", True):
-        all_months = pd.date_range(dm.t_split["val_end"], dm.t_split["test_end"], freq="M")
+        all_months = pd.date_range(dm.t_split["val_end"], dm.t_split["test_end"], freq=pd.offsets.MonthEnd())
         for i, month_end in enumerate(all_months):
             logger.info(f"Walk-forward step {i+1}/{len(all_months)} up to {month_end.date()}")
             # In a full implementation, rebuild dm for [train..month_end] windows.

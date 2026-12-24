@@ -1,16 +1,21 @@
 """Regression tests for errors fixed alongside the forward-return targets. Made-up data only."""
+import copy
 import os
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 
 import numpy as np
 import pandas as pd
 import pytest
 
 sys.path.append(os.path.join(os.path.dirname(__file__), ".."))
+from config.config import Config
 from src.data.database import DatabaseManager
-from src.models import StockData
+from src.models import SentimentFeatures, StockData
 from src.tft.helpers.utility import build_feature_frames, compute_log_returns, merge_latest_features
+from src.tft.modules.walk_forward_data_module import WalkForwardDataModule
+from src.tft.modules.tft_data_module import TFTDataModule
+from src.tft.modules.walk_forward_trainer import WalkForwardTrainer
 
 
 @pytest.fixture
@@ -34,3 +39,66 @@ def test_half_past_bars_get_the_latest_feature_and_never_a_later_one():
                           "symbol": "AAPL", "f": [1.0, 2.0]})
     got = merge_latest_features(px, feats, by="symbol")["f"]
     assert got.iloc[0] == 1.0 and np.isnan(got.iloc[1])
+
+
+def fill_db(db, days=40):
+    rng = np.random.default_rng(0)
+    prices, feats = [], []
+    for symbol in ("AAPL", "JPM"):
+        for day in pd.bdate_range("2024-01-02", periods=days):
+            for hour in range(10, 16):
+                price = float(100 + rng.normal())
+                ts = (day + pd.Timedelta(hours=hour)).to_pydatetime()
+                prices.append(StockData(ts, symbol, price, price, price, price, 1, price))
+                feats.append(SentimentFeatures(ts.replace(tzinfo=timezone.utc), symbol, float(rng.normal())))
+    db.insert_stock_data_batch(prices)
+    db.insert_sentiment_features_batch(feats)
+
+
+def small_config(db):
+    cfg = Config()
+    cfg.DATABASE_PATH = db.db_path
+    cfg.MODEL_CONFIGS = copy.deepcopy(Config.MODEL_CONFIGS)
+    cfg.MODEL_CONFIGS["data"]["lookback"] = 30
+    return cfg
+
+
+def last_rows(ds):
+    return ds.df.iloc[[start + ds.L - 1 for start in ds.index]]
+
+
+def test_splits_do_not_share_labels_and_short_windows_still_have_samples(db, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    fill_db(db)
+    dm = WalkForwardDataModule(small_config(db))
+    dm.setup()
+    dm.prepare_data()
+    days = pd.to_datetime(np.sort(dm.df_processed["timestamp"].unique()))
+    train_end, val_end, test_end = days[120], days[165], days[-1]  # val and test are ~7 days; lookback is 5 days
+    dm.setup_splits(train_end, val_end, test_end)
+    train, val, test = (last_rows(d) for d in (dm.ds_train, dm.ds_val, dm.ds_test))
+    assert (train["label_end"] <= train_end).all()
+    assert (val["timestamp"] > train_end).all() and (val["label_end"] <= val_end).all()
+    assert (test["timestamp"] > val_end).all()
+    assert len(test) == 2 * ((days > val_end) & (days <= test_end)).sum()  # every bar, both symbols
+
+
+def test_missing_indicators_survive_in_base_data_module(db, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    fill_db(db)
+    dm = TFTDataModule(small_config(db))
+    dm.setup()
+    dm.prepare_data()
+    # Only some price bars have a feature within the hour before them
+    assert 0 < dm.ds_test.df["sentiment_score_is_missing"].mean() < 1
+
+
+def test_fine_tune_config_does_not_change_the_base_config(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    cfg = Config()
+    cfg.MODEL_CONFIGS = copy.deepcopy(Config.MODEL_CONFIGS)
+    trainer = WalkForwardTrainer(cfg)
+    before = copy.deepcopy(cfg.MODEL_CONFIGS)
+    rates = [trainer.get_fine_tune_config(cfg).MODEL_CONFIGS["training"]["learning_rate"] for _ in range(3)]
+    assert cfg.MODEL_CONFIGS == before
+    assert rates == [before["training"]["learning_rate"] * 0.1] * 3

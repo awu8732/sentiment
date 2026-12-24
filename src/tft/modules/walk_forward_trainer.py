@@ -1,3 +1,4 @@
+import copy
 import os
 import sys
 import math
@@ -90,12 +91,23 @@ class WalkForwardTrainer:
 
             results[f"{split_name}_{horizon}_corr"] = correlation
             results[f"{split_name}_{horizon}_dir_acc"] = dir_accuracy
+            # Baseline: accuracy of always predicting "up" on the same samples
+            results[f"{split_name}_{horizon}_always_up_acc"] = (target_clean > 0).float().mean().item()
+            results[f"{split_name}_{horizon}_n"] = int(target_clean.numel())
             results[f"{split_name}_{horizon}_mse"] = mse
             results[f"{split_name}_{horizon}_mae"] = mae
             results[f"{split_name}_{horizon}_portfolio_ret"] = portfolio_return
             results[f"{split_name}_{horizon}_simple_ret"] = simple_ret
 
         return results
+
+    @staticmethod
+    def _load_best_weights(model: TFTModel, trainer: pl.Trainer) -> None:
+        """Use the checkpoint with the lowest val_loss, not whatever the last epoch left behind"""
+        best_path = trainer.checkpoint_callback.best_model_path
+        if best_path:
+            checkpoint = torch.load(best_path, map_location="cpu", weights_only=False)
+            model.load_state_dict(checkpoint["state_dict"])
 
     def create_fine_tuning_model(self, base_model: TFTModel, config: Config, 
                                  lr_scale: float = 0.1, n_unfreeze_blocks: int = 2) -> TFTModel:
@@ -134,7 +146,8 @@ class WalkForwardTrainer:
         """Create config for fine-tuning with reduced learning rate"""
         # Create a copy of config for fine-tuning
         ft_config = Config()
-        ft_config.MODEL_CONFIGS = base_config.MODEL_CONFIGS.copy()
+        # Deep copy: a shallow one would shrink the shared base learning rate on every step
+        ft_config.MODEL_CONFIGS = copy.deepcopy(base_config.MODEL_CONFIGS)
         ft_config.DATABASE_PATH = base_config.DATABASE_PATH
         
         # Reduce learning rate and epochs for fine-tuning
@@ -220,6 +233,7 @@ class WalkForwardTrainer:
         
         # Initial training
         trainer.fit(model, initial_dm)
+        self._load_best_weights(model, trainer)
         
         # Initial evaluation
         initial_results = self.evaluate_model(model, initial_dm, "initial")
@@ -237,7 +251,7 @@ class WalkForwardTrainer:
         # ========================
         if not getattr(self.config, "DO_WALK_FORWARD", True):
             self.logger.info("Walk-forward disabled, returning initial model")
-            return {"model": model, "results": self.results}
+            return {"model": model, "results": self.results, "version": trainer.logger.version}
         
         # Generate monthly walk-forward windows
         walk_forward_dates = self.generate_walk_forward_dates(
@@ -306,7 +320,7 @@ class WalkForwardTrainer:
                 self.logger.info(f"Step {step+1} completed. Test correlations - 1d: {test_1d_corr:.4f}, 5d: {test_5d_corr:.4f}")
                 
             except Exception as e:
-                self.logger.error(f"Error in walk-forward step {step+1}: {str(e)}")
+                self.logger.exception(f"Error in walk-forward step {step+1}: {str(e)}")
                 # Continue with next step rather than failing completely
                 continue
             
@@ -320,12 +334,21 @@ class WalkForwardTrainer:
         val_samples = len(dm.val_dataloader().dataset)
         test_samples = len(dm.test_dataloader().dataset)
         self.logger.info(f"Train samples: {train_samples}, Val samples: {val_samples}, Test samples: {test_samples}")
-            
+
+        # Adjust learning rate if dataset is small (on a copy, so it doesn't carry over to later steps)
+        config = Config()
+        config.MODEL_CONFIGS = copy.deepcopy(self.config.MODEL_CONFIGS)
+        if train_samples < 5000:
+            base_lr = config.MODEL_CONFIGS["training"]["learning_rate"]
+            scaled_lr = base_lr * 0.25
+            config.MODEL_CONFIGS["training"]["learning_rate"] = scaled_lr
+            self.logger.info(f"Training dataset small, reducing LR: {base_lr} -> {scaled_lr}")
+
         model = TFTModel(
             input_dim=dm.input_dim,
             static_dim=dm.static_dim,
             horizons=dm.horizons,
-            config=self.config
+            config=config
         )
         
         callbacks = [
@@ -334,13 +357,6 @@ class WalkForwardTrainer:
             EarlyStopping(monitor="val_loss", patience=10, mode="min"),
         ]
 
-        # Adjust learning rate if dataset is small
-        if train_samples < 5000:
-            base_lr = self.config.MODEL_CONFIGS["training"]["lr"]
-            scaled_lr = base_lr * 0.25
-            self.config.MODEL_CONFIGS["training"]["lr"] = scaled_lr
-            self.logger.info(f"Training dataset small, reducing LR: {base_lr} -> {scaled_lr}")
-            
         trainer = pl.Trainer(
             max_epochs=self.config.MODEL_CONFIGS["training"]["epochs"],
             accelerator="gpu" if torch.cuda.is_available() else "cpu",
@@ -352,6 +368,7 @@ class WalkForwardTrainer:
         )
         
         trainer.fit(model, dm)
+        self._load_best_weights(model, trainer)
         return model
     
     def _fine_tune_model(self, base_model: TFTModel, dm: WalkForwardDataModule, step: int) -> TFTModel:
@@ -381,6 +398,7 @@ class WalkForwardTrainer:
         )
         
         trainer.fit(ft_model, dm)
+        self._load_best_weights(ft_model, trainer)
         return ft_model
     
     def generate_walk_forward_dates(self, val_end: pd.Timestamp, 

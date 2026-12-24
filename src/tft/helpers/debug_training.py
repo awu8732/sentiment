@@ -144,20 +144,13 @@ def debug_training_data(config: Config):
 
     # Build missingness & time-since-last-seen on engineered numeric columns
     engineered_cols = [c for c in df.columns if c not in (
-        ["timestamp", "symbol", "logret_1d", "logret_5d", "sector", "sector_cat"])]
+        ["timestamp", "symbol", "logret_1d", "logret_5d", "sector", "sector_cat", "market_sentiment_regime", "market_regime_cat"])]
     numeric_engineered = [c for c in engineered_cols if pd.api.types.is_numeric_dtype(df[c])]
     print("numeric engineered: " + str(numeric_engineered))
     
     # Forward-fill by symbol
     df = df.sort_values(["symbol", "timestamp"]).copy()
     df = enhanced_ff_with_indicators(df, ["symbol"], numeric_engineered)
-
-    # Add missing indicators
-    for c in numeric_engineered:
-        ind = df[c].isna().astype(np.float32)
-        df[f"{c}_is_missing"] = ind
-    # Fill remaining NaNs with 0 after indicators added
-    df[numeric_engineered] = df[numeric_engineered].fillna(0.0)
 
     # Normalization (rolling z-score) per symbol on engineered features
     df = rolling_zscore_2(df, group_col="symbol", cols=numeric_engineered, win=252)

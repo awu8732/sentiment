@@ -57,10 +57,10 @@ class CrossSymbolSentimentManager:
         
         self.logger.info(f"Creating cross-sector features with {len(sector_df)} sector articles and {len(symbol_df)} articles for {symbol}")
         # Convert naive timestamps to UTC
-        symbol_df['timestamp'] = pd.to_datetime(symbol_df['timestamp'], errors='coerce', utc=True)
-        symbol_df = symbol_df.set_index('timestamp')
-        sector_df['timestamp'] = pd.to_datetime(sector_df['timestamp'], errors='coerce', utc=True)
-        sector_df = sector_df.set_index('timestamp')
+        symbol_df['timestamp'] = pd.to_datetime(symbol_df['timestamp'], errors='coerce', format='mixed', utc=True)
+        symbol_df = symbol_df.dropna(subset=['timestamp']).set_index('timestamp').sort_index()
+        sector_df['timestamp'] = pd.to_datetime(sector_df['timestamp'], errors='coerce', format='mixed', utc=True)
+        sector_df = sector_df.dropna(subset=['timestamp']).set_index('timestamp').sort_index()
 
         # Generate hourly time range based on available data extrema
         start_time = max(symbol_df.index.min().floor('h'), sector_df.index.min().floor('h'))
@@ -117,7 +117,7 @@ class CrossSymbolSentimentManager:
         """Queue existing sentiment data for a specific article"""
         symbol_sentiment_df = self.db_manager.get_news_data(symbol, start_date, end_date)
         if symbol_sentiment_df.empty:
-            return pd.DataFrame
+            return pd.DataFrame()
         else:
             return symbol_sentiment_df[symbol_sentiment_df['sentiment_score'].notna()].copy()
 

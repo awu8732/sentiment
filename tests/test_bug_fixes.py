@@ -1,8 +1,10 @@
 """Regression tests for errors fixed alongside the forward-return targets. Made-up data only."""
 import copy
+import logging
 import os
 import sys
 from datetime import datetime, timezone
+from unittest.mock import Mock
 
 import numpy as np
 import pandas as pd
@@ -11,7 +13,9 @@ import pytest
 sys.path.append(os.path.join(os.path.dirname(__file__), ".."))
 from config.config import Config
 from src.data.database import DatabaseManager
-from src.models import SentimentFeatures, StockData
+from src.managers.market_sentiment_manager import MarketSentimentManager
+from src.models import MarketFeatures, SentimentFeatures, StockData
+from src.sentiment.utils import NewsUtils
 from src.tft.helpers.utility import build_feature_frames, compute_log_returns, merge_latest_features
 from src.tft.modules.walk_forward_data_module import WalkForwardDataModule
 from src.tft.modules.tft_data_module import TFTDataModule
@@ -21,6 +25,30 @@ from src.tft.modules.walk_forward_trainer import WalkForwardTrainer
 @pytest.fixture
 def db(tmp_path):
     return DatabaseManager(str(tmp_path / "test.db"))
+
+
+def test_market_session_columns_are_not_swapped(db):
+    db.insert_market_features_batch([MarketFeatures(timestamp=datetime(2024, 1, 2), pre_market_sentiment=0.1,
+                                                    market_hours_sentiment=0.2, after_market_sentiment=0.3)])
+    row = db.get_market_features_data().iloc[0]
+    assert (row["pre_market_sentiment"], row["market_hours_sentiment"], row["after_market_sentiment"]) == (0.1, 0.2, 0.3)
+
+
+def test_single_article_is_one_per_hour():
+    assert NewsUtils.calculate_news_flow_intensity(pd.DataFrame({"timestamp": [pd.Timestamp("2024-01-02")]})) == 1.0
+
+
+def test_market_features_keep_mixed_timestamps_and_weight_newest_most():
+    saved = []
+    db = Mock()
+    db.insert_market_features_batch.side_effect = lambda f: saved.extend(f) or len(f)
+    manager = MarketSentimentManager(Config(), logging.getLogger("test"), db, Mock())
+    # Newest first, as the database returns it; one source has a UTC offset and one has none
+    news = pd.DataFrame({"timestamp": ["2024-01-02T15:30:00+00:00", "2024-01-02T14:10:00"],
+                         "sentiment_score": [1.0, -1.0], "source": ["a", "b"]})
+    manager._create_market_features(news, window_size=24)
+    assert saved[-1].market_news_volume == 2
+    assert saved[-1].market_sentiment_momentum > 0
 
 
 def test_prices_are_read_as_eastern_time(db):

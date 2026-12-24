@@ -229,7 +229,7 @@ class DatabaseManager:
                     feature.market_sentiment_std, feature.market_sentiment_momentum,
                     feature.market_news_volume, feature.market_source_credibility,
                     feature.market_source_diversity, feature.market_sentiment_regime,
-                    feature.market_hours_sentiment, feature.pre_market_sentiment,
+                    feature.pre_market_sentiment, feature.market_hours_sentiment,
                     feature.after_market_sentiment
                 ))
                 inserted += 1
@@ -503,7 +503,7 @@ class DatabaseManager:
         conn = sqlite3.connect(self.db_path)
         cursor = conn.cursor()
         
-        cutoff_date = datetime.now() - pd.Timedelta(days=days_to_keep)
+        cutoff_date = (datetime.now() - pd.Timedelta(days=days_to_keep)).isoformat()  # same format as stored timestamps
         
         cursor.execute('DELETE FROM news WHERE timestamp < ?', (cutoff_date,))
         news_deleted = cursor.rowcount

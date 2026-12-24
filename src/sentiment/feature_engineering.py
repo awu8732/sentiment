@@ -49,7 +49,7 @@ class SentimentFeatureEngineer:
                 })
                 
             except Exception as e:
-                self.logger.error(f"Error analyzing article {row['id']}: {e}")
+                logger.error(f"Error analyzing article {row['id']}: {e}")
                 results.append({
                     'id': row['id'],
                     'sentiment_score': 0.0,

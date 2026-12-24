@@ -51,13 +51,14 @@ class MarketSentimentManager:
         
         if all_news_df.empty:
             self.logger.warning("No analyzed articles found")
-            return {'features_created': 0, 'features_updated': 0}
+            return {'articles_processed': 0, 'features_created': 0,
+                    'features_updated': 0, 'feature_processing_time': 0.0}
 
         self.logger.info(f"Creating market_features with {len(all_news_df)} articles...")
 
-        all_news_df['timestamp'] = pd.to_datetime(all_news_df['timestamp'], errors='coerce')
+        all_news_df['timestamp'] = pd.to_datetime(all_news_df['timestamp'], errors='coerce', format='mixed', utc=True)
         all_news_df = all_news_df.dropna(subset=['timestamp'])  # optional, remove unparseable entries
-        all_news_df = all_news_df.set_index('timestamp')
+        all_news_df = all_news_df.set_index('timestamp').sort_index()  # oldest first
         
         # Generate hourly time range based on available data extrema
         start_time = all_news_df.index.min().floor('h')
@@ -114,9 +115,9 @@ class MarketSentimentManager:
                 inserted = self.db_manager.insert_market_features_batch(features_list)
                 features_created += inserted
                 self.logger.info(f"Created {inserted} new market sentiment features")
-                processing_time = (datetime.now() - start_time).total_seconds()
         except Exception as e:
             self.logger.error(f"Error inserting market features: {e}")
+        processing_time = (datetime.now() - start_time).total_seconds()
 
         return {
             'articles_processed': len(all_news_df),

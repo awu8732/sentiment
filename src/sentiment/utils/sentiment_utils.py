@@ -4,11 +4,9 @@ from datetime import datetime, time
 from typing import List, Dict, Optional, Union, Literal
 import pytz
 import logging
-import warnings
 from scipy.stats import skew as scipy_skew
 
 logger = logging.getLogger(__name__)
-warnings.filterwarnings("error")
 
 class SentimentUtils:
     """Utility functions specifically for sentiment analysis"""

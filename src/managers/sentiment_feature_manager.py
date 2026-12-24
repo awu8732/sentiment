@@ -363,10 +363,11 @@ class SentimentFeatureManager:
         symbol_df['timestamp'] = pd.to_datetime(
             symbol_df['timestamp'], 
             errors='coerce', 
+            format='mixed',  # sources store different formats; without this the others become NaT
             utc=True
         )
-        # Set timestamp as index for easier slicing
-        symbol_df = symbol_df.set_index('timestamp')
+        # Set timestamp as index, oldest first (sentiment momentum weights the last rows most)
+        symbol_df = symbol_df.dropna(subset=['timestamp']).set_index('timestamp').sort_index()
 
         # Generate hourly time range based on available data extrema
         start_time = symbol_df.index.min().floor('h')

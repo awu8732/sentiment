@@ -2,10 +2,8 @@ import pandas as pd
 import numpy as np
 from typing import Dict, Optional
 import logging
-import warnings
 
 logger = logging.getLogger(__name__)
-warnings.filterwarnings("error")
 
 class NewsUtils:
     """Utility functions for analyzing news article data"""
@@ -34,7 +32,7 @@ class NewsUtils:
         
         try:
             time_span_sec = (window_data[time_col].max() - window_data[time_col].min()).total_seconds()
-            time_span_hours = max(time_span_sec / 3600, 1e-6)
+            time_span_hours = max(time_span_sec / 3600, 1.0)
             return len(window_data) / time_span_hours
         except Exception as e:
             logger.error(f"Error calculating news flow intensity: {e}")

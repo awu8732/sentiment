@@ -58,7 +58,7 @@ class FinBERTSentimentAnalyzer(BaseSentimentAnalyzer):
             return {'compound': 0.0, 'positive': 0.0, 'neutral': 0.0, 'negative': 0.0}
         
         try:
-            results = self.nlp_pipeline(text)
+            results = self.nlp_pipeline(text, truncation=True)  # long text would raise and score 0
             positive_prob = 0.0
             neutral_prob = 0.0
             negative_prob = 0.0

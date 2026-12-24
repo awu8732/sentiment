@@ -16,7 +16,7 @@ from src.sentiment.utils import (
     NewsUtils, CrossSymbolUtils
 )
 from src.sentiment.feature_engineering import SentimentFeatureEngineer
-from src.data.models import NewsArticle
+from src.models import NewsArticle
 
 class TestSentimentAnalyzers:
     """Test individual sentiment analyzer classes"""

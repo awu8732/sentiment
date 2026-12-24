@@ -5,7 +5,7 @@ from datetime import datetime
 sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
 from src.sentiment.analyzers import EnsembleSentimentAnalyzer
 from src.sentiment.feature_engineering import SentimentFeatureEngineer
-from src.data.models import NewsArticle
+from src.models import NewsArticle
 
 def analyze_headlines_from_file(file_path):
     if not os.path.exists(file_path):

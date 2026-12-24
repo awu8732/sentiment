@@ -15,12 +15,13 @@ from config.config import Config
 from config.symbols import get_company_name, get_company_name_abbr, get_sector_peers, mentions_company
 from src.data.database import DatabaseManager
 from src.managers.market_sentiment_manager import MarketSentimentManager
-from src.models import MarketFeatures, SentimentFeatures, StockData
+from src.models import MarketFeatures, NewsArticle, SentimentFeatures, StockData
 from src.sentiment.utils import NewsUtils
 from src.tft.helpers.utility import build_feature_frames, compute_log_returns, merge_latest_features
 from src.tft.modules.walk_forward_data_module import WalkForwardDataModule
 from src.tft.modules.tft_data_module import TFTDataModule
 from src.tft.modules.walk_forward_trainer import WalkForwardTrainer
+from src.utils.helpers import calculate_returns
 
 
 @pytest.fixture
@@ -47,6 +48,11 @@ def test_market_session_columns_are_not_swapped(db):
                                                     market_hours_sentiment=0.2, after_market_sentiment=0.3)])
     row = db.get_market_features_data().iloc[0]
     assert (row["pre_market_sentiment"], row["market_hours_sentiment"], row["after_market_sentiment"]) == (0.1, 0.2, 0.3)
+
+
+def test_forward_return_helper_has_the_right_value():
+    out = calculate_returns(pd.Series([100.0, 110.0, 99.0]), periods=[1])
+    np.testing.assert_allclose(out["return_1d_forward"].iloc[:2], [0.10, -0.10])
 
 
 def test_single_article_is_one_per_hour():

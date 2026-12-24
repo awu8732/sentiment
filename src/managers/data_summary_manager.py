@@ -267,7 +267,7 @@ class DataSummaryManager:
         if detailed:
             # Date range
             if 'timestamp' in df.columns:
-                df['timestamp'] = pd.to_datetime(df['timestamp'])
+                df['timestamp'] = pd.to_datetime(df['timestamp'], format='mixed', utc=True)
                 stats.append(["Date Range", f"{df['timestamp'].min().strftime('%Y-%m-%d')} to {df['timestamp'].max().strftime('%Y-%m-%d')}"])
             
             # Sentiment statistics
@@ -321,13 +321,14 @@ class DataSummaryManager:
             
             # Calculate returns if we have close prices
             if 'close' in df.columns and len(df) > 1:
+                # Per symbol, so one stock's price is never compared with another's
                 df_sorted = df.sort_values('timestamp')
-                returns = df_sorted['close'].pct_change().dropna()
+                returns = df_sorted.groupby('symbol')['close'].pct_change().dropna()
                 if not returns.empty:
-                    stats.append(["Avg Daily Return", f"{returns.mean()*100:.2f}%"])
+                    stats.append(["Avg Bar Return", f"{returns.mean()*100:.2f}%"])
                     stats.append(["Return Volatility", f"{returns.std()*100:.2f}%"])
-                    stats.append(["Max Daily Gain", f"{returns.max()*100:.2f}%"])
-                    stats.append(["Max Daily Loss", f"{returns.min()*100:.2f}%"])
+                    stats.append(["Max Bar Gain", f"{returns.max()*100:.2f}%"])
+                    stats.append(["Max Bar Loss", f"{returns.min()*100:.2f}%"])
         
         if formatted:
             print(f"\n{label}:")
@@ -587,7 +588,7 @@ class DataSummaryManager:
                 return
             
             combined_df = pd.concat(symbol_data, ignore_index=True)
-            combined_df['timestamp'] = pd.to_datetime(combined_df['timestamp'])
+            combined_df['timestamp'] = pd.to_datetime(combined_df['timestamp'], format='mixed', utc=True)
             
             # Daily aggregations
             daily_news = combined_df.groupby(combined_df['timestamp'].dt.date).agg({

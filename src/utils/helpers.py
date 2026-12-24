@@ -12,7 +12,7 @@ def calculate_returns(prices: pd.Series, periods: List[int] = [1, 5, 10]) -> pd.
     
     for period in periods:
         returns_df[f'return_{period}d'] = prices.pct_change(periods=period)
-        returns_df[f'return_{period}d_forward'] = prices.pct_change(periods=-period)
+        returns_df[f'return_{period}d_forward'] = prices.shift(-period) / prices - 1
     
     return returns_df
 
@@ -24,7 +24,7 @@ def calculate_volatility(prices: pd.Series, window: int = 20) -> pd.Series:
 
 def align_timestamps(df1: pd.DataFrame, df2: pd.DataFrame, 
                     time_col1: str = 'timestamp', time_col2: str = 'timestamp',
-                    tolerance: str = '1H') -> Tuple[pd.DataFrame, pd.DataFrame]:
+                    tolerance: str = '1h') -> Tuple[pd.DataFrame, pd.DataFrame]:
     """Align two dataframes by timestamp with tolerance"""
     
     # Convert to datetime if needed

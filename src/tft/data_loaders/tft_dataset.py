@@ -31,8 +31,8 @@ class TFTDataset(Dataset):
         end_row = start_row + self.L
         row = self.df.iloc[start_row:end_row]
         x = torch.from_numpy(row[self.feature_cols].values).float()  # [L, F]
-        # static features (repeat for sequence)
-        static_vals = torch.from_numpy(row[self.static_cols].iloc[0].values.astype(np.float32)) if self.static_cols else torch.zeros(0)
+        # static features, as known at the prediction time (the last row)
+        static_vals = torch.from_numpy(row[self.static_cols].iloc[-1].values.astype(np.float32)) if self.static_cols else torch.zeros(0)
         # targets at the END anchor
         y = []
         for d, tgt_col in self.target_map.items():

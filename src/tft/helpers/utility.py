@@ -38,12 +38,31 @@ def build_feature_frames(db: DatabaseManager,
         elif name == 'market': mf = frame
         else: cf = frame
 
-    sp["timestamp"] = pd.to_datetime(sp["timestamp"], utc=True).dt.tz_convert(None)
+    # Both stock collectors store US/Eastern wall-clock time without a timezone, while news
+    # features are treated as UTC. (Alpha Vantage does not label its news times: if they are really
+    # Eastern, convert them in its collector or they will look 4-5 hours too early.) Keep the Eastern date (late post-market bars are the next day in UTC).
+    eastern = pd.to_datetime(sp["timestamp"])
+    sp["trading_date"] = eastern.dt.date
+    sp["timestamp"] = (eastern.dt.tz_localize("America/New_York", ambiguous="NaT", nonexistent="NaT")
+                       .dt.tz_convert("UTC").dt.tz_localize(None))
     sf["timestamp"] = pd.to_datetime(sf["timestamp"], utc=True).dt.tz_convert(None)
     mf["timestamp"] = pd.to_datetime(mf["timestamp"], utc=True).dt.tz_convert(None)
     cf["timestamp"] = pd.to_datetime(cf["timestamp"], utc=True).dt.tz_convert(None)
 
     return sp, sf, mf, cf
+
+def merge_latest_features(px: pd.DataFrame, features: pd.DataFrame, by: Optional[str] = None) -> pd.DataFrame:
+    """Attach the most recent feature row from the hour up to each price bar, never a later one.
+
+    Features sit on the hour but regular-session bars start at :30, so an exact timestamp join
+    would leave those bars with no features.
+    """
+    px = px.assign(timestamp=px["timestamp"].astype("datetime64[ns]")).sort_values("timestamp")
+    features = features.assign(timestamp=features["timestamp"].astype("datetime64[ns]")).sort_values("timestamp")
+    if by is not None:
+        features[by] = features[by].astype(px[by].dtype)  # an empty table has no string dtype
+    return pd.merge_asof(px, features, on="timestamp", by=by, direction="backward",
+                         tolerance=pd.Timedelta(minutes=59))
 
 def build_indices(frame: pd.DataFrame, end_time: pd.Timestamp, lookback: int,
                   start_time: Optional[pd.Timestamp] = None) -> List[int]:
@@ -88,7 +107,7 @@ def compute_log_returns(df_px: pd.DataFrame, price_col: str = "close",
     df = df_px.copy()
     df["timestamp"] = pd.to_datetime(df["timestamp"])
     df = df.sort_values(["symbol", "timestamp"]).reset_index(drop=True)
-    df["date"] = df["timestamp"].dt.date
+    df["date"] = df["trading_date"] if "trading_date" in df.columns else df["timestamp"].dt.date
 
     # Last bar of each trading day, per symbol
     daily = df.groupby(["symbol", "date"], as_index=False).tail(1)[["symbol", "date", "timestamp", price_col]].copy()

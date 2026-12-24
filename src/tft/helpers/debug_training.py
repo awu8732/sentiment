@@ -6,7 +6,7 @@ import pandas as pd
 from typing import List
 sys.path.append(os.path.join(os.path.dirname(__file__), "..", ".."))
 from config.config import Config
-from tft.helpers.utility import build_feature_frames, compute_log_returns, rolling_zscore_2, enhanced_ff_with_indicators
+from src.tft.helpers.utility import build_feature_frames, compute_log_returns, merge_latest_features, rolling_zscore_2, enhanced_ff_with_indicators
 
 def debug_data_pipeline(df_final: pd.DataFrame, target_cols: List[str], feature_cols: List[str]):
     """Comprehensive debugging for NaN issues in your pipeline"""
@@ -126,9 +126,9 @@ def debug_training_data(config: Config):
                 print(f"  Extreme values: {(abs(vals) > 1).sum()} values with |return| > 100%")
         
     df = sp_with_targets[["timestamp", "symbol", "close", "logret_1d", "logret_5d"]].copy()
-    df = df.merge(sf, on=["timestamp", "symbol"], how="left")
-    df = df.merge(cf, on=["timestamp", "symbol"], how="left")
-    df = df.merge(mf, on=["timestamp"], how="left")
+    df = merge_latest_features(df, sf, by="symbol")
+    df = merge_latest_features(df, cf, by="symbol")
+    df = merge_latest_features(df, mf)
 
     # Feature selection: drop non-features
     drop_cols = ["id", "created_at", "close"]

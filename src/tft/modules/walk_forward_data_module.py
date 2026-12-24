@@ -5,10 +5,11 @@ import pandas as pd
 
 sys.path.append(os.path.join(os.path.dirname(__file__), "..", ".."))
 from config.config import Config
+from config.symbols import get_symbol_sector
 from src.utils.logger import setup_logging
 from src.tft.modules.tft_data_module import TFTDataModule
 from src.tft.data_loaders.tft_dataset import TFTDataset
-from tft.helpers.utility import build_feature_frames, build_indices, compute_log_returns, purge_overlapping_labels, rolling_zscore_2, enhanced_ff_with_indicators
+from src.tft.helpers.utility import build_feature_frames, build_indices, compute_log_returns, merge_latest_features, purge_overlapping_labels, rolling_zscore_2, enhanced_ff_with_indicators
 from src.data.database import DatabaseManager
 
 
@@ -45,9 +46,9 @@ class WalkForwardDataModule(TFTDataModule):
         
         # Merge engineered features
         df = sp[["timestamp", "symbol", "close", "logret_1d", "logret_5d", "label_end"]].copy()
-        df = df.merge(sf, on=["timestamp", "symbol"], how="left")
-        df = df.merge(cf, on=["timestamp", "symbol"], how="left")
-        df = df.merge(mf, on=["timestamp"], how="left")
+        df = merge_latest_features(df, sf, by="symbol")
+        df = merge_latest_features(df, cf, by="symbol")
+        df = merge_latest_features(df, mf)
 
         # Feature selection: drop non-features
         drop_cols = ["id", "created_at", "close"]
@@ -56,6 +57,7 @@ class WalkForwardDataModule(TFTDataModule):
         # Static columns with embeddings
         static_cols = []
         if "sector" in df.columns:
+            df["sector"] = df["symbol"].map(get_symbol_sector)  # fixed per symbol, so never missing
             df["sector_cat"] = df["sector"].astype("category").cat.codes.astype(np.int64)
             static_cols.append("sector_cat")
         if "market_sentiment_regime" in df.columns:

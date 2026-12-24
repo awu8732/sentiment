@@ -1,3 +1,4 @@
+import re
 from typing import Dict, List
 
 # Stock symbols organized by sector
@@ -242,11 +243,21 @@ def get_symbols_by_sector(sector: str) -> List[str]:
 
 def get_company_name(symbol: str) -> str:
     """Get company name for symbol"""
-    return COMPANY_NAMES.get(symbol.upper, symbol)
+    return COMPANY_NAMES.get(symbol.upper(), symbol)
 
 def get_company_name_abbr(symbol: str) -> str:
     """Get company name for symbol"""
-    return COMPANY_NAMES_ABR.get(symbol.upper, symbol)
+    return COMPANY_NAMES_ABR.get(symbol.upper(), symbol)
+
+def mentions_company(text: str, symbol: str, company_name: str) -> bool:
+    """True if the text names the company or its ticker.
+
+    The ticker must be a separate upper-case word: a plain substring search finds
+    'C', 'ALL' or 'MET' inside almost any article.
+    """
+    if re.search(rf"\b{re.escape(symbol.upper())}\b", text):
+        return True
+    return company_name.upper() != symbol.upper() and company_name.lower() in text.lower()
 
 def get_symbol_sector(symbol: str) -> str:
     """Get sector for a specific symbol"""
@@ -258,7 +269,7 @@ def get_sector_peers(symbol, include_self=False):
     if not sector:
         return []
     
-    peers = get_symbols_by_sector(symbol)
+    peers = get_symbols_by_sector(sector)
     if not include_self and symbol.upper() in peers:
         peers = [s for s in peers if s != symbol.upper()]
     return peers

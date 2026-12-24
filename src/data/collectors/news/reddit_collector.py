@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import List
 import logging
 
@@ -59,8 +59,8 @@ class RedditCollector(BaseCollector):
                                                      limit=limit//len(subreddits)):
                         
                         # Filter by date
-                        post_date = datetime.fromtimestamp(submission.created_utc)
-                        if (datetime.now() - post_date).days <= days_back:
+                        post_date = datetime.fromtimestamp(submission.created_utc, tz=timezone.utc)
+                        if (datetime.now(timezone.utc) - post_date).days <= days_back:
                             articles.append(NewsArticle(
                                 timestamp=post_date,
                                 title=submission.title,

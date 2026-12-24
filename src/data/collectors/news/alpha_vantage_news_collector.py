@@ -3,7 +3,7 @@ from datetime import datetime, timedelta
 from typing import List
 import logging
 
-from config.symbols import get_company_name_abbr
+from config.symbols import get_company_name_abbr, mentions_company
 from src.models.article import NewsArticle
 from ..base_collector import BaseCollector
 
@@ -109,8 +109,7 @@ class AlphaVantageNewsCollector(BaseCollector):
                     description = item.get('summary', '')
 
                     # Check if symbol or company name is mentioned
-                    if (symbol.lower() in title.lower() or symbol.lower() in description.lower() or
-                        company_name.lower() in title.lower() or company_name.lower() in description.lower()):
+                    if mentions_company(f"{title} {description}", symbol, company_name):
                         
                         articles.append(NewsArticle(
                             timestamp=timestamp,
@@ -128,7 +127,7 @@ class AlphaVantageNewsCollector(BaseCollector):
             if earliest_article:
                 print("Earliest article:")
                 print(f"Article Title: {earliest_article}")
-                print(f"Timestamp: {timestamp.strftime('%Y%m%dT%H%M')}")
+                print(f"Timestamp: {earliest_timestamp.strftime('%Y%m%dT%H%M')}")
             return articles
             
         except Exception as e:

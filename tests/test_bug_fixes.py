@@ -12,6 +12,7 @@ import pytest
 
 sys.path.append(os.path.join(os.path.dirname(__file__), ".."))
 from config.config import Config
+from config.symbols import get_company_name, get_company_name_abbr, get_sector_peers, mentions_company
 from src.data.database import DatabaseManager
 from src.managers.market_sentiment_manager import MarketSentimentManager
 from src.models import MarketFeatures, SentimentFeatures, StockData
@@ -25,6 +26,20 @@ from src.tft.modules.walk_forward_trainer import WalkForwardTrainer
 @pytest.fixture
 def db(tmp_path):
     return DatabaseManager(str(tmp_path / "test.db"))
+
+
+def test_company_lookup_and_sector_peers():
+    assert get_company_name("aapl") == "Apple Inc"
+    assert get_company_name_abbr("AAPL") != "AAPL"
+    peers = get_sector_peers("AAPL")
+    assert "MSFT" in peers and "AAPL" not in peers
+
+
+def test_short_tickers_only_match_as_whole_words():
+    assert not mentions_company("Stocks climb after all banks met targets", "ALL", "Allstate")
+    assert not mentions_company("Stocks climb after all banks met targets", "C", "Citigroup")
+    assert mentions_company("Citigroup beats estimates", "C", "Citigroup")
+    assert mentions_company("Citi (NYSE: C) beats estimates", "C", "Citigroup")
 
 
 def test_market_session_columns_are_not_swapped(db):

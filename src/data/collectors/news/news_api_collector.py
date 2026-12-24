@@ -5,7 +5,7 @@ import logging
 
 from src.models.article import NewsArticle
 from ..base_collector import BaseCollector
-from config.symbols import get_company_name
+from config.symbols import get_company_name, mentions_company
 
 logger = logging.getLogger(__name__)
 
@@ -50,8 +50,8 @@ class NewsAPICollector(BaseCollector):
             for article in data.get('articles', []):
                 if article['title'] and article['publishedAt']:
                     # Filter out articles that don't actually mention the company
-                    text_content = f"{article['title']} {article.get('description', '')}"
-                    if symbol.lower() in text_content.lower() or company_name.lower() in text_content.lower():
+                    text_content = f"{article['title']} {article.get('description') or ''}"
+                    if mentions_company(text_content, symbol, company_name):
                         articles.append(NewsArticle(
                             timestamp=datetime.fromisoformat(article['publishedAt'].replace('Z', '+00:00')),
                             title=article['title'],
